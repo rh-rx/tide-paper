@@ -69,3 +69,10 @@ venv/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Frozen application and build output
+/build/
+/dist/
+*.exe
+*.log
+
