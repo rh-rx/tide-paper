@@ -14,6 +14,10 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 import webbrowser
 
+import profiles
+import coach
+import lab
+import radar
 import challenge
 import risk
 import compare
@@ -32,7 +36,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/journal.css": ("journal.css", "text/css; charset=utf-8"),
           "/compare.css": ("compare.css", "text/css; charset=utf-8"),
           **{"/"+name+".css":(name+".css", "text/css; charset=utf-8")
-             for name in ("prochart","challenge","terminal","orders")},
+             for name in ("prochart","challenge","terminal","orders","studio","coach","lab","radar","themes")},
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/chart.js": ("chart.js", "text/javascript; charset=utf-8"),
           "/tide.svg": ("tide.svg", "image/svg+xml")}
@@ -109,7 +113,11 @@ class Desk:
                 raise RuntimeError("账户正在使用。请返回已有窗口，或通过 --data-dir 指定另一目录。") from exc
             raise
         self.db.execute("CREATE TABLE IF NOT EXISTS accounts (mode TEXT PRIMARY KEY,payload TEXT NOT NULL)")
+        self.db.execute("PRAGMA trusted_schema=OFF")
         self.library = training.Library(self.db)
+        with self.db:
+            lab.init(self.db)
+            self.db.execute("PRAGMA user_version=200")
         self.replay = self.library.builtin
         self.tickets = {}
         self.wallets = {}
@@ -137,6 +145,8 @@ class Desk:
     def save(self, mode, wallet, archive=None):
         # Publish the result only after SQLite commits the transaction.
         with self.db:
+            if mode=='live' or (wallet.get('session') and self.wallets.get(mode,{}).get('session')):
+                lab.record(self,mode,self.wallets.get(mode),wallet)
             if archive:
                 self.library.archive(archive, wallet)
             self.db.execute("INSERT OR REPLACE INTO accounts VALUES (?,?)", (mode, encode(wallet)))
@@ -160,6 +170,7 @@ class Desk:
             state = wallet["account"]
             risk.enforce(wallet,t)
             engine.process(state, q, t)
+            coach.observe(state,a)
             if (state["seq"] != a["seq"] or len(a["curve"]) != len(state["curve"])
                     or state.get("executionRev") != a.get("executionRev")):
                 self.save("live", wallet)
@@ -199,6 +210,8 @@ class Desk:
                               hasFunding=bool(self.replay.funding),
                               cursor=run["lead"]+wallet["index"]-run["start"],
                               start=run["lead"], end=run["lead"]+run["end"]-run["start"])
+            if hasattr(self,"profile"):
+                result["profile"]=self.profile
             return result
 
     def switch_session(self, req):
@@ -316,6 +329,7 @@ class Desk:
             if run and run.get("challenge"):
                 q, now = self.prices(mode, wallet)
                 challenge.update(wallet,engine.view(wallet["account"],q,now)["equity"])
+            coach.observe(wallet['account'],self.wallets[mode]['account'],req)
             self.save(mode, wallet)
             return dict(self.snapshot(mode), message=msg)
 
@@ -468,7 +482,7 @@ class LocalHandler(BaseHTTPRequestHandler):
         if self.headers.get("Host") != host or self.headers.get("Origin", "http://"+host) != "http://"+host:
             return self.reply({"error": "仅允许本地访问"}, 403)
         url = urlsplit(self.path)
-        if (not write and url.path == "/" and self.server.desk.feed is None
+        if (not write and url.path == "/" and getattr(self.server,'pool',None) is None and self.server.desk.feed is None
                 and url.query != "mode=replay"):
             self.send_response(302)
             self.send_header("Location", "/?mode=replay")
@@ -480,24 +494,73 @@ class LocalHandler(BaseHTTPRequestHandler):
             name, mime = STATIC[url.path]
             return self.reply((ROOT / "app" / name).read_bytes(), mime=mime)
         if url.path == "/api/tide" and not write:
-            return self.reply(dict(name="Tide", version=1, release="1.9.0"))
+            return self.reply(dict(name="Tide", version=2, release=profiles.RELEASE))
         if self.headers.get("X-Tide") != "paper":
             return self.reply({"error": "请从交易终端访问"}, 403)
+        if not write and url.path=='/api/desktop-ready' and hasattr(self.server,'verified'):
+            self.server.verified.set()
+            return self.reply(dict(ok=True))
         args = parse_qs(url.query)
         def arg(key, default=""):
             return args.get(key, [default])[0]
         mode = arg("mode", "live")
         if mode not in MODES:
             raise ValueError("账户类型无效")
-        desk = self.server.desk
-        if write and url.path in ("/api/action","/api/import","/api/compare"):
+        pool=getattr(self.server,'pool',None)
+        if pool is None:
+            return self.endpoint(self.server.desk,mode,url,arg,write)
+        profile=self.headers.get('X-Profile','')
+        if write and url.path=='/api/profiles':
+            size=int(self.headers.get('Content-Length',0))
+            if not 0<size<=32768 or self.headers.get_content_type()!='application/json':
+                raise ValueError('请求格式错误')
+            body=json.loads(self.rfile.read(size))
+            if not isinstance(body,dict):
+                raise ValueError('请选择操作')
+            return self.reply(pool.manage(mode,body,profile))
+        if not write and url.path=='/api/export':
+            return self.reply(pool.export(),mime='application/zip')
+        if write and url.path=='/api/restore':
+            size=int(self.headers.get('Content-Length',0))
+            if not 0<size<=profiles.MAX_BYTES:
+                raise ValueError('请选择不超过 256 MB 的 Tide 备份')
+            if self.headers.get('X-Confirm')!='RESTORE' or self.headers.get_content_type()!='application/zip':
+                # A TCP close with unread upload data can discard the HTTP error on Windows.
+                # Consume bounded chunks only, without parsing or opening the unconfirmed backup.
+                while size:
+                    chunk=self.rfile.read(min(size,65536))
+                    if not chunk:
+                        break
+                    size-=len(chunk)
+                raise ValueError('请选择 Tide ZIP 备份并确认恢复')
+            body=self.rfile.read(size)
+            if len(body)!=size:
+                raise ValueError('备份上传不完整')
+            pool.restore(body)
+            return self.reply(dict(id=pool.active))
+        if write and url.path=='/api/update':
+            if not pool.feed:
+                raise ValueError('纯离线启动不会联网检查更新')
+            return self.reply(profiles.check_update())
+        with pool.use(profile) as desk:
+            return self.endpoint(desk,mode,url,arg,write)
+
+    def endpoint(self,desk,mode,url,arg,write):
+        if write and url.path in ("/api/action","/api/import","/api/compare","/api/lab","/api/radar","/api/coach"):
             size = int(self.headers.get("Content-Length", 0))
-            maximum = 24_000_000 if url.path == "/api/import" else 8192
+            maximum = 24_000_000 if url.path == "/api/import" else (65536 if url.path in ("/api/lab","/api/radar","/api/coach") else 8192)
             if not 0 < size <= maximum or self.headers.get_content_type() != "application/json":
                 raise ValueError("请求格式无效")
             req = json.loads(self.rfile.read(size))
             if not isinstance(req, dict):
                 raise ValueError("请求格式无效")
+            if url.path=="/api/coach":
+                with desk.lock:
+                    return self.reply(coach.handle(desk,mode,req))
+            if url.path=="/api/lab":
+                return self.reply(lab.handle(desk,mode,req))
+            if url.path=="/api/radar":
+                return self.reply(radar.handle(desk,mode,req))
             if url.path == "/api/import":
                 return self.reply(desk.add_sample(req))
             if url.path == "/api/compare":
@@ -534,45 +597,62 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.handle_request(True)
 
 
+def build_server(path,port=18642,offline=False):
+    class LocalServer(ThreadingHTTPServer):
+        allow_reuse_address=False
+        daemon_threads=False
+        def get_request(self):
+            sock,addr=super().get_request()
+            sock.settimeout(25)
+            return sock,addr
+
+    httpd=LocalServer(("127.0.0.1",port),LocalHandler)
+    httpd.addr="127.0.0.1:"+str(httpd.server_port)
+    feed=None
+    try:
+        if not offline:
+            from market import Market
+            feed=Market()
+        pool=httpd.pool=profiles.Profiles(path,feed,Desk)
+        if feed:
+            feed.start()
+        threading.Thread(target=pool.run,daemon=True).start()
+        return httpd
+    except Exception:
+        httpd.server_close()
+        raise
+
+
 def main():
     p = argparse.ArgumentParser(description="Tide local paper trading")
-    p.add_argument("--port", type=int, default=18641)
+    p.add_argument("--port", type=int, default=18642)
     p.add_argument("--data-dir", type=Path, default=ROOT / "data")
     p.add_argument("--offline", action="store_true")
     p.add_argument("--no-browser", action="store_true")
     args = p.parse_args()
-    addr = f"127.0.0.1:{args.port}"
-    url = "http://"+addr+"/"
-    # Bind before opening the database to prevent two sessions writing one ledger.
-    ThreadingHTTPServer.allow_reuse_address = False
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), LocalHandler)
+        server=build_server(args.data_dir,args.port,args.offline)
     except OSError:
+        url=f"http://127.0.0.1:{args.port}/"
         if not args.no_browser:
-            with urlopen(url+"api/tide", timeout=2) as r:
-                if json.load(r).get("name") == "Tide":
+            with urlopen(url+"api/tide", timeout=2) as response:
+                info=json.load(response)
+                if info.get("name")=="Tide" and info.get("version")==2:
                     webbrowser.open(url)
                     return
         raise
-    feed = None
-    if not args.offline:
-        from market import Market
-        feed = Market()
-    server.addr = addr
-    server.desk = Desk(args.data_dir, feed)
-    if feed:
-        feed.start()
-        threading.Thread(target=server.desk.run, daemon=True).start()
-    print("TIDE  |  Local paper trading  |  "+url, flush=True)
+    url="http://"+server.addr+"/"+("?mode=replay" if args.offline else "")
+    print("TIDE 2.0  |  Local paper trading  |  "+url, flush=True)
     print("Keep this window open. Press Ctrl+C to stop.", flush=True)
     if not args.no_browser:
-        threading.Timer(.3, webbrowser.open, args=(url+("?mode=replay" if args.offline else ""),)).start()
+        threading.Timer(.3,webbrowser.open,args=(url,)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        server.pool.close()
 
 
 if __name__ == "__main__":

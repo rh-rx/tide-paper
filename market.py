@@ -63,7 +63,7 @@ def _fresh(ts):
 
 
 def _rest(url, context):
-    req = Request(url, headers={"User-Agent": "Tide/1.9 (personal paper simulator)",
+    req = Request(url, headers={"User-Agent": "Tide/2.0 (personal paper simulator)",
                                 "Accept": "application/json", "Cache-Control": "no-cache"})
     start = time.monotonic()
     for attempt in range(2):
@@ -166,6 +166,20 @@ class Market:
         self._stop = threading.Event()
         self._started = False
         self._spot_online = True
+        self._radar = None
+
+    def radar(self, keys, focus):
+        """A separate, lazy watch-only cache. Never add radar data to quotes()."""
+        from radar import RadarBoard
+        with self._lock:
+            if self._radar is None:
+                self._radar = RadarBoard(KrakenRadar(self._ssl), self._stop)
+            board = self._radar
+            online = self._spot_online
+        quotes, candles = board.read(keys, focus)
+        if not online:
+            quotes = {k: q for k, q in quotes.items() if not k.startswith("spot:")}
+        return quotes, candles
 
     def start(self):
         with self._lock:
@@ -312,32 +326,8 @@ class Market:
         """Ascending [open time ms, open, high, low, close, base volume]."""
         if market not in ("spot", "perp") or symbol not in PAIRS or interval not in MINUTES:
             raise ValueError("不支持的行情或周期")
-
-        def load():
-            if market == "spot":
-                url = f"{SPOT}OHLC?pair={PAIRS[symbol]}&interval={MINUTES[interval]}"
-                data, _ = _rest(url, self._ssl)
-                raw = data["result"][KEYS[symbol]]
-            else:
-                url = f"{CHARTS}{CONTRACTS[symbol]}/{interval}?count=720"
-                data, _ = _rest(url, self._ssl)
-                raw = data["candles"]
-            by_time = {}
-            for r in raw:
-                try:
-                    if market == "spot":
-                        ts, v = int(r[0]) * 1000, _num(r[6])
-                        o, h, l, c = map(_price, r[1:5])
-                    else:
-                        ts, v = int(r["time"]), _num(r["volume"])
-                        o, h, l, c = (_price(r[k]) for k in ("open", "high", "low", "close"))
-                except BAD_DATA:
-                    continue
-                if 0 < ts <= _now() + 10_000 and h >= max(o, c) and l <= min(o, c) and v >= 0:
-                    by_time[ts] = [ts, o, h, l, c, v]
-            return [by_time[ts] for ts in sorted(by_time)[-720:]]
-
-        return self._cached((market, symbol, interval), 15, load, [])
+        return self._cached((market, symbol, interval), 15,
+                            lambda: _read_bars(self._ssl, market, symbol, interval), [])
 
     def history(self, symbol, days, end=None):
         """Fetch only finished UTC candles in contiguous, bounded pages."""
@@ -388,3 +378,95 @@ class Market:
             return book
 
         return self._cached((market, symbol), 1.5, load, {"bids": [], "asks": [], "ts": 0})
+
+
+# The radar subscribes to 48 USD instruments. The simulator order whitelist,
+# PAIRS and CONTRACTS, deliberately stays at four assets.
+RADAR_SYMBOLS = tuple(PAIRS) + (
+    "XRP", "ADA", "LTC", "LINK", "AVAX", "DOT", "BCH", "TRX", "XLM", "ATOM",
+    "NEAR", "UNI", "AAVE", "ETC", "FIL", "SUI", "OP", "ARB", "ICP", "INJ",
+)
+RADAR_PAIRS = {s: PAIRS.get(s, s+"USD") for s in RADAR_SYMBOLS}
+RADAR_SPOT_KEYS = {
+    **RADAR_PAIRS, **KEYS, "ETC": "XETCZUSD", "LTC": "XLTCZUSD",
+    "XLM": "XXLMZUSD", "XRP": "XXRPZUSD",
+}
+RADAR_CONTRACTS = {s: CONTRACTS.get(s, "PF_"+s+"USD") for s in RADAR_SYMBOLS}
+
+
+def _read_bars(context, market, symbol, interval):
+    if market == "spot":
+        url = f"{SPOT}OHLC?pair={RADAR_PAIRS[symbol]}&interval={MINUTES[interval]}"
+        data, _ = _rest(url, context)
+        raw = data["result"][RADAR_SPOT_KEYS[symbol]]
+    else:
+        url = f"{CHARTS}{RADAR_CONTRACTS[symbol]}/{interval}?count=720"
+        data, _ = _rest(url, context)
+        raw = data["candles"]
+    by_time = {}
+    for r in raw:
+        try:
+            if market == "spot":
+                ts, v = int(r[0]) * 1000, _num(r[6])
+                o, h, l, c = map(_price, r[1:5])
+            else:
+                ts, v = int(r["time"]), _num(r["volume"])
+                o, h, l, c = (_price(r[k]) for k in ("open", "high", "low", "close"))
+        except BAD_DATA:
+            continue
+        if 0 < ts <= _now() + 10_000 and h >= max(o, c) and l <= min(o, c) and v >= 0:
+            by_time[ts] = [ts, o, h, l, c, v]
+    return [by_time[ts] for ts in sorted(by_time)[-720:]]
+
+
+class KrakenRadar:
+    """Read-only adapter for USD ticker batches and short-interval studies."""
+    def __init__(self, context):
+        self.context = context
+
+    def tickers(self, kind):
+        if kind == "spot":
+            url = SPOT + "Ticker?pair=" + ",".join(RADAR_PAIRS.values())
+            data, ts = _rest(url, self.context)
+            source = data["result"]
+        elif kind == "perp":
+            url = FUTURES + "tickers?symbol=" + ",".join(RADAR_CONTRACTS.values())
+            data, ts = _rest(url, self.context)
+            source = {t["symbol"].upper(): t for t in data["tickers"]
+                      if isinstance(t, dict) and isinstance(t.get("symbol"), str)}
+        else:
+            raise ValueError("不支持的市场")
+        _fresh(ts)
+        result = {}
+        for symbol in RADAR_SYMBOLS:
+            try:
+                if kind == "spot":
+                    row = source[RADAR_SPOT_KEYS[symbol]]
+                    # REST open is midnight UTC. Radar computes rolling change
+                    # from available bars; it never labels midnight as 24h.
+                    q = _quote("REST", ts, row["b"][0], row["a"][0], row["c"][0],
+                               row["h"][1], row["l"][1], row["v"][1], None)
+                    q["turnover"] = _num(float(row["p"][1])*q["volume"]) if row.get("p") else None
+                    q["funding"] = None
+                else:
+                    row = source[RADAR_CONTRACTS[symbol]]
+                    if row.get("suspended") or row.get("postOnly"):
+                        continue
+                    rate = row.get("relativeFundingRate")
+                    q = _quote("REST", ts, row["bid"], row["ask"], row["last"],
+                               row["high24h"], row["low24h"], row["vol24h"],
+                               row["change24h"], row["markPrice"])
+                    q["funding"] = _num(rate) if rate is not None else None
+                    q["turnover"] = _num(row["volumeQuote"]) if row.get("volumeQuote") is not None else None
+                if q["turnover"] is None or q["turnover"] < 0:
+                    q["turnover"] = _num(q["volume"]*q["last"])
+                result[kind+":"+symbol] = q
+            except BAD_DATA:
+                continue
+        return result
+
+    def candles(self, key):
+        kind, symbol = key.split(":")
+        if kind not in ("spot", "perp") or symbol not in RADAR_SYMBOLS:
+            raise ValueError("不支持的雷达行情")
+        return _read_bars(self.context, kind, symbol, "5m")

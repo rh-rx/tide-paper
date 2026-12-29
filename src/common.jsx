@@ -19,12 +19,14 @@ export const direction=s=>s==='buy'||s==='long'?'up':'down'
 export const compact=n=>valid(n)?n.toLocaleString('en-US',{notation:'compact',maximumFractionDigits:2}):'—'
 export const stamp=(ts,sec=true)=>ts?new Date(ts).toLocaleString('sv-SE').slice(5,sec?19:16):'—'
 export const fresh=(q,t)=>q&&t-q.ts<=15000&&q.bid>0&&q.ask>=q.bid
+export let accountID=''
 export async function api(path,body){
   const r=await fetch('/api/'+path,{
-    method:body?'POST':'GET',headers:{'X-Tide':'paper','Content-Type':'application/json'},
-    body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(['compare','import'].includes(path)?75000:12500)})
+    method:body?'POST':'GET',headers:{'X-Profile':accountID,'X-Tide':'paper','Content-Type':'application/json'},
+    body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(['compare','lab','import','profiles'].includes(path.split('?')[0])?75000:12500)})
   const data=await r.json()
   if(!r.ok)throw Error(data.error||'本地服务错误')
+  if(!accountID&&data.profile?.id)accountID=data.profile.id
   return data
 }
 export function Coin({s,size=30}){

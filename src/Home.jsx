@@ -21,7 +21,7 @@ function Award({p,open}){
    <div className="hd-badges"><b>{p.badges?.length||0}</b><span>枚徽章</span></div>
   </div>
   <div className="hd-meter"><i style={{width:p.progress+'%'}}/></div>
-  <div className="hd-progress"><span>{p.passed} 次通关　·　最高 {p.best} 分</span><span>{p.next?'升级还需 '+(p.next-p.xp)+' XP':'满级'}</span></div></>:<p>正在读取训练记录…</p>}
+  <div className="hd-progress"><span>{p.passed} 次通关　·　最高 {p.best} {document.documentElement.lang==='en'?'pts':'分'}</span><span>{p.next?'升级还需 '+(p.next-p.xp)+' XP':'满级'}</span></div></>:<p>正在读取训练记录…</p>}
   <button className="hd-challenge" onClick={open}>选择挑战 <ArrowRight size={15}/></button>
  </article>
 }
@@ -56,7 +56,7 @@ function Calendar({snap}){
       <button onClick={()=>{shift(0);choose(null)}}>{month}</button><button aria-label="下个月" disabled={offset>=0} onClick={()=>move(1)}><ChevronRight size={15}/></button></span>}
    </div>
    <div className="hd-days">
-    {!relative&&[...'一二三四五六日'].map(d=><span key={d}>{d}</span>)}
+    {!relative&&(document.documentElement.lang==='en'?['M','Tu','W','Th','F','Sa','Su']:[...'一二三四五六日']).map(d=><span key={d}>{d}</span>)}
     {Array.from({length:pad},(_,i)=><i key={'p'+i}/>)}
     {Array.from({length:count},(_,i)=>{const id=key(i+1),value=daily[id]
      return <button key={id} title={value?money(value.net):'没有成交'} aria-label={(relative?'第 '+id+' 日':id)+' '+(value?money(value.net):'无成交')}
@@ -135,7 +135,7 @@ export default function Home({snap,navigate,trade,show}){
    <div className="hd-grid">
     <section className="hd-equity panel">
      <Waves/>
-     <div className="hd-account"><Wallet size={15}/>{snap.mode==='live'?'实时模拟':snap.blind?'盲测训练':'历史回放'}总权益 · USD
+     <div className="hd-account"><Wallet size={15}/>{snap.mode==='live'?'实时模拟':snap.blind?'盲测训练':'历史回放'} 总权益 · USD
       <button aria-label={hidden?'显示金额':'隐藏概览金额'} onClick={()=>hide(!hidden)}>{hidden?<EyeOff size={15}/>:<Eye size={15}/>}</button></div>
      <div className="hd-amount"><b>{reveal(money(a.equity))}</b><span className={tone(gain)}>{reveal(pct(gain))}</span></div>
      <div className="hd-profit">累计净收益 <b className={tone(net)}>{reveal(money(net))}</b><i/>本金 {reveal(money(a.settings.capital))}</div>

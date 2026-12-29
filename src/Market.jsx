@@ -1,3 +1,4 @@
+import {accountID} from './common'
 import React,{useEffect,useLayoutEffect,useState,useRef,useMemo} from 'react'
 import {CandlestickChart,ChartNoAxesCombined,RotateCcw,Maximize,Minimize,History,ArrowUpRight,ArrowDownRight,Volume2,X,Grid2X2,ChevronDown,Minus,Square,Bell,Undo2,MoveUpRight} from 'lucide-react'
 import {markets, symbols, digits, num, price, pct, tone, compact, stamp, api, Coin, IconButton, fresh, Field, Modal} from './common'
@@ -49,14 +50,14 @@ export function Tickers({market,mode,symbol,setSymbol,snap}){
  })}</section>
 }
 
-const chartKey='tide.chart.1.'
+const chartKey=()=> 'tide.chart.2.'+(accountID||'default')+'.'
 const fallback=new Map()
 function read(key,otherwise){
  if(fallback.has(key))return fallback.get(key)
- try{return JSON.parse(localStorage.getItem(chartKey+key))??otherwise}catch{return otherwise}
+ try{return JSON.parse(localStorage.getItem(chartKey()+key))??otherwise}catch{return otherwise}
 }
 function write(key,value){
- try{localStorage.setItem(chartKey+key,JSON.stringify(value));fallback.delete(key);return true}
+ try{localStorage.setItem(chartKey()+key,JSON.stringify(value));fallback.delete(key);return true}
  catch{fallback.set(key,value);return false}
 }
 const periods=mode=>mode==='live'?['1m','5m','15m','1h','4h','1d']:['5m','15m','1h','4h']

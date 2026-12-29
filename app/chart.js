@@ -258,7 +258,7 @@
         for (let i=this.first;i<=this.last;i++) {
           const v = o.hist[i];
           if (v == null) continue;
-          c.fillStyle = v >= 0 ? '#20c997ae' : '#f05c72ae';
+          c.fillStyle = v >= 0 ? C.up+'ae' : C.down+'ae';
           c.fillRect(this.x(i) - width/2, y(0), width, y(v)-y(0));
         }
       }
@@ -716,6 +716,10 @@
     }
 
     draw() {
+      const st=typeof getComputedStyle==='function'?getComputedStyle(document.documentElement):null;
+      for (const [k,css] of Object.entries({base:'surface',grid:'line',axis:'muted',border:'line',up:'up',down:'down'})){
+        C[k]=st?.getPropertyValue('--'+css).trim()||C[k];
+      }
       const c = this.ctx;
       c.clearRect(0, 0, this.width, this.height);
       if (!this.rows.length || this.plot < 45 || this.height < 72) return;

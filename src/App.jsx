@@ -1,3 +1,9 @@
+import {setLanguage} from './locale'
+import {Eye,EyeOff,AlarmClock,BrainCircuit,FlaskConical,HeartPulse,Medal,Monitor,ScanLine,Star,Palette,SlidersHorizontal,Database,PanelsTopLeft,UsersRound,ChevronDown,PanelLeftClose} from 'lucide-react'
+import {Lab} from './Lab'
+import {Coach} from './Coach'
+import {Radar,RadarMonitor} from './Radar'
+import {Quick,DeskTools,Accounts,Grip,Welcome,usePreferences} from './Studio'
 import React,{useState,useEffect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Menu,LayoutDashboard,CandlestickChart,Layers3,Trophy,GitCompareArrows,BookOpenText,ChartNoAxesCombined,CircleHelp,RotateCcw,Play,Pause,StepForward,Radio,History,WifiOff,ShieldCheck,CheckCircle2,CircleAlert,Wallet,Settings} from 'lucide-react'
@@ -26,11 +32,15 @@ function Guide({onClose,settings}){
 }
 
 const navigation=[
- ['home','首页概览',LayoutDashboard],['spot','现货交易',CandlestickChart],['perp','永续合约',Layers3],
- ['replay','历史回放',History],['challenge','训练挑战',Trophy],['compare','策略对比',GitCompareArrows],
- ['assets','资产分析',ChartNoAxesCombined],['journal','交易日志',BookOpenText]
+ ['home','首页概览',LayoutDashboard],
+ ['radar','市场雷达',ScanLine,'交易中心'],['favorites','自选行情',Star],['screens','多屏看盘',PanelsTopLeft],
+ ['spot','现货交易',CandlestickChart],['perp','永续合约',Layers3],
+ ['replay','历史回放',History,'训练中心'],['time','交易时光机',AlarmClock],['challenge','训练挑战',Trophy],['achievements','成就中心',Medal],
+ ['strategy','策略编辑器',FlaskConical,'策略实验室'],['compare','策略对比',GitCompareArrows],
+ ['assets','资产分析',ChartNoAxesCombined,'分析中心'],['stats','专业统计',SlidersHorizontal],['journal','交易日志',BookOpenText],['mind','行为分析',HeartPulse],['coach','交易教练',BrainCircuit],
+ ['accounts','账户管理',UsersRound,'系统管理'],['dataCenter','数据管理',Database],['appearance','外观与快捷键',Palette]
 ]
-function Header({screen,navigate,mode,changeMode,snap,show,busy}){
+function Header({p,save,screen,navigate,mode,changeMode,snap,show,busy}){
  const [drawer,menu]=useState(false)
  useEffect(()=>{
    if(!drawer)return
@@ -39,14 +49,15 @@ function Header({screen,navigate,mode,changeMode,snap,show,busy}){
    return()=>window.removeEventListener('keydown',close)
  },[drawer])
  const open=id=>{menu(false);navigate(id)}
+ useEffect(()=>{document.querySelector('.td-menu [aria-current]')?.scrollIntoView({block:'nearest'})},[screen,drawer])
  const select=id=>{menu(false);show(id)}
  return <>
  {drawer&&<button className="td-back" onClick={()=>menu(false)} aria-label="关闭导航"/>}
  <aside className={'td-side'+(drawer?' shown':'')}>
-   <button className="brand" onClick={()=>open('home')} aria-label="Tide 首页"><img src="/tide.svg" alt=""/><b>Tide</b><i>1.9</i></button>
+   <button className="brand" onClick={()=>open('home')} aria-label="Tide 首页"><img src="/tide.svg" alt=""/><b>Tide</b><i>2.0</i></button>
    <div className="td-menu">
-    {navigation.map(([id,title,Icon],i)=><React.Fragment key={id}>
-     {i===1||i===3||i===6?<div className="td-group"><span>{i===1?'模拟交易':i===3?'练习与策略':'账户'}</span></div>:null}
+    {navigation.map(([id,title,Icon,group],i)=><React.Fragment key={id}>
+     {group&&<div className="td-group"><span>{group}</span></div>}
      <button className={screen===id?'selected':''} aria-current={screen===id?'page':undefined} title={title} aria-label={title}
        disabled={busy||(!!snap?.session?.key&&['spot','perp'].includes(id)&&!snap.session.key.startsWith(id))}
        onClick={()=>open(id)}><Icon size={17}/><span>{title}</span>
@@ -67,8 +78,11 @@ function Header({screen,navigate,mode,changeMode,snap,show,busy}){
     <button disabled={busy||!snap||snap.offline} title={snap?.offline?'普通模式启动后可连接行情':'使用 Kraken 公开行情'} className={mode==='live'?'live':''} onClick={()=>changeMode('live')}><Radio size={15}/>{snap?.offline?'离线模式':'实时模拟'}</button>
     <button disabled={busy} className={mode==='replay'?'pastmode':''} onClick={()=>changeMode('replay')}><History size={14}/>历史回放</button>
    </div>
+   <button className="st-profile" onClick={()=>open('accounts')} title="账户管理"><UsersRound size={15}/><span>{snap?.profile?.name||'主交易账户'}</span><ChevronDown size={12}/></button>
    <button className="wallet" onClick={()=>navigate('assets')} title="查看资产分析"><Wallet size={16}/><span>总权益</span><b>{money(snap?.account.equity)}</b></button>
    <div className="toptools">
+    <IconButton title={p.hidden?"显示账户":"隐私模式"} onClick={()=>{if(!p.hidden)navigate(screen);save({hidden:!p.hidden})}}>{p.hidden?<EyeOff size={17}/>:<Eye size={17}/>}</IconButton>
+    <IconButton title="外观与快捷键" onClick={()=>open('appearance')}><Palette size={17}/></IconButton>
     <IconButton title="设置" disabled={busy||!snap||snap.closed} onClick={()=>show('settings')}><Settings size={17}/></IconButton>
     {!snap?.blind&&<IconButton title={snap?.session?.key?'重练本场':'重置账户'} disabled={busy||!snap} onClick={()=>show(snap?.session?.key?'retry':'reset')}><RotateCcw size={16}/></IconButton>}
    </div>
@@ -76,6 +90,10 @@ function Header({screen,navigate,mode,changeMode,snap,show,busy}){
 }
 
 function Terminal(){
+ const [p,save]=usePreferences()
+ setLanguage(p.language)
+ const [welcome,guide]=useState(()=>!localStorage.getItem('tide.welcome.2'))
+ const dismiss=()=>{localStorage.setItem('tide.welcome.2','seen');guide(false)}
  const [view,navigate]=useState('home'),[mode,setMode]=useState(location.search==='?mode=replay'?'replay':'live'),[asset,setSymbol]=useState('BTC')
  const [lastMarket,rememberMarket]=useState('spot')
  const [interval,choose]=useState(()=>savedInterval(mode)),[expand,setExpand]=useState(false),[tab,setTab]=useState('positions')
@@ -84,7 +102,12 @@ function Terminal(){
  const [playing,play]=useState(false),[delay,setDelay]=useState(1500),[waited,wait]=useState(false)
  const newest=useRef({})
  const mutating=useRef(false),epoch=useRef(0),notice=useRef()
- const current=snap?.mode===mode?snap:null
+ const current=snap?.mode===mode?{...snap,private:p.hidden}:null
+ useEffect(()=>{
+   if(current?.profile&&location.hash==='#desktop-selftest'&&document.querySelector('.hd-equity')){
+     api('desktop-ready').catch(()=>{})
+   }
+ },[current?.profile?.id])
  const session=current?.session, one=session?.key
  const [fixedMarket,fixedSymbol]=one?.split(':')||[]
  const screen=view==='journal'?'assets':(view==='spot'||view==='perp')&&fixedMarket?fixedMarket:view
@@ -122,7 +145,7 @@ function Terminal(){
     epoch.current++;play(false);setTab('positions');setMode(next);select(null);setBars(null);setDepth(null);wait(false);notify(null)
     choose(savedInterval(next))
  }
- function dialog(n){play(false);show(n)}
+ function dialog(n){if(p.hidden){message('请先关闭隐私模式');return}play(false);show(n)}
  useEffect(()=>{
    let stop=false,timer
    async function loop(){
@@ -140,7 +163,7 @@ function Terminal(){
         }
         error(false)
       }
-    }catch{if(!stop)error(true)}
+    }catch(e){if(!stop&&e.message.includes('该账户已归档'))location.reload();else if(!stop)error(true)}
     if(!stop)timer=setTimeout(loop,mode==='live'?900:2000)
    }
    loop()
@@ -221,19 +244,40 @@ function Terminal(){
     navigate(id)
  }
  function returnReplay(){navigate('spot');switchMode('replay')}
+ const request=React.useCallback((url,body)=>api(url.slice(5)+(url.includes('?')?'&':'?')+'mode='+mode,body),[mode])
+ const send=React.useCallback((s,fail=false)=>message(s,fail),[])
+ function openTrade(m,s){
+    if(fixedMarket&&(fixedMarket!==m||fixedSymbol!==s))return message('独立练习期间只可交易本场品种',true)
+    setSymbol(s);openView(m)
+ }
+ useEffect(()=>{
+   function shortcut(e){
+    if(!e.altKey||e.ctrlKey||e.metaKey||e.repeat||e.target.closest('input, select, textarea, [contenteditable=true]')||document.querySelector('[role=dialog]'))return
+    const item=Object.keys(p.shortcuts).find(k=>p.shortcuts[k]===e.key.toUpperCase())
+    if(!item||busy)return
+    e.preventDefault()
+    if(item==='privacy'){play(false);save({hidden:!p.hidden})}
+    else openView(item)
+   }
+   window.addEventListener('keydown',shortcut)
+   return()=>window.removeEventListener('keydown',shortcut)
+ },[p,busy,mode,view])
+ const shared={page:screen,snap:current,mode,request,notify:send,openTrade,p,save,open:openView}
  const closed=!!current?.closed
  const isPractice=['new','runs','data'].includes(modal)
  return <>
-  <Header {...{screen:view==='journal'?'journal':screen,navigate:openView,mode,changeMode:switchMode,snap:current,show:dialog,busy}}/>
+  <Header {...{p,save,screen:view==='journal'?'journal':screen,navigate:openView,mode,changeMode:switchMode,snap:current,show:dialog,busy}}/>
   {current&&<AlertMonitor snap={current} message={message}/>} 
-  <main>
+  {current&&<RadarMonitor {...shared}/>}
+  <main className={'page-'+screen}>
+   {p.hidden&&<div className="st-shield"><ShieldCheck size={16}/>隐私模式已开启 · 账户内容已隐藏<button onClick={()=>save({hidden:false})}>显示账户</button></div>}
    {broken&&<div className="warningbar"><WifiOff size={16}/>本地服务已断开，请重新打开启动程序。页面将自动重连。</div>}
    {current?.storageError&&<div className="warningbar">本地记账异常，请检查启动窗口和磁盘空间。</div>}
    {!current?<div className="loading">正在读取本地账户…</div>:<>
-    {!a.risk&&<div className="warningbar">本机后台仍在运行旧版，请关闭旧服务，再从桌面启动 Tide 1.9。</div>}
+    {!a.risk&&<div className="warningbar">本机后台仍在运行旧版，请关闭旧服务，再从桌面启动 Tide 2.0。</div>}
     {replay&&!session&&<div className="warningbar">当前连接的是旧版服务。请关闭原启动窗口，再从桌面打开 Tide。</div>}
     {a.risk?.locked&&trading&&!closed&&<div className="warningbar"><ShieldCheck size={16}/>{a.risk.message}　暂停开仓约 {a.risk.minutesLeft} 分钟，可减仓或撤单。</div>}
-    {replay&&session&&(trading||screen==='assets')&&<>
+    {replay&&session&&(trading||['assets','radar','favorites','screens'].includes(screen))&&<>
      <div className="replaybar">
       <span><History size={16}/>{closed?'已结束':current.blind?'盲测':one?'独立练习':'回放账户'}</span>
       <b>{current.blind?'第 '+(cursor-current.start)+' 步':new Date(current.now+1).toLocaleString('sv-SE').slice(0,16)}</b>
@@ -257,14 +301,21 @@ function Terminal(){
        {screen!=='assets'&&<button onClick={()=>openView('journal')}>查看复盘 →</button>}</section>}
      {session.legacy&&<div className="warningbar">旧版场次仅按收盘价判断触发。新建练习可使用区间高低价与跳空规则。</div>}
     </>}
-    {screen==='home'?<Home key={mode+current.generation} snap={current} navigate={openView} show={dialog} trade={jump}/>:
+    {screen==='home'?<><Quick open={openView}/><Home key={mode+current.generation} snap={current} navigate={openView} show={dialog} trade={jump}/></>:
+     ['accounts','dataCenter','appearance'].includes(screen)?<Accounts key={mode} {...shared}/>:
+     ['radar','favorites','screens'].includes(screen)?<Radar key={mode+screen} {...shared}/>:
+     ['coach','stats','mind','achievements'].includes(screen)?<Coach key={mode+screen+session?.id} {...shared}/>:
+     ['strategy','time'].includes(screen)?<Lab key={screen+mode+current.generation} {...shared}/>:
      screen==='challenge'?session?<Challenge snap={current} submit={submit} busy={busy} navigate={openView} message={message}/>:<div className="loading">正在连接回放训练…</div>:
      screen==='compare'?<ComparePage snap={current} symbol={symbol} market={market} open={returnReplay}/>:screen==='assets'?<Analysis key={mode+session?.id} initialReview={view==='journal'} selectView={openView} account={a} snap={current} mode={mode} onReset={reset}/>:<>
     {!replay&&stale&&waited&&!broken&&<div className="warningbar"><WifiOff size={16}/>当前报价不可用，已暂停该品种成交。正在重连 Kraken。<button onClick={()=>switchMode('replay')}>进入独立回放账户 →</button></div>}
     <Tickers key={cacheKey} {...{market,mode,symbol,setSymbol,snap:current}}/>
-    <div className="desk">
+    <DeskTools {...{p,save,open:openView}}/>
+    <div className={'desk'+(!p.book?' nobook':'')+(!p.ticket?' noticket':'')} style={{'--ticket':p.width+'px','--book':p.bookWidth+'px'}}>
      <ChartPanel key={cacheKey} {...{symbol,market,mode,q,rows,snap:current,interval,setInterval:choose,stale,expand,setExpand,submit,busy:busy||closed,message,setSymbol,pause:()=>play(false),ready:bars?.id===req}}/>
+     {p.book&&<Grip type="bookWidth" {...{p,save}}/>}
      <Book key={key} {...{symbol,market,mode,q,rows,book:depth?.id===key?depth:null,pick,now:current.now,snap:current}}/>
+     {p.ticket&&<Grip type="width" {...{p,save}}/>}
      <Trade key={key+current.generation} {...{market,symbol,q,stale,account:a,submit,busy:busy||closed,snap:current,blind:current.blind,pause:()=>play(false),showRisk:()=>dialog('risk'),selection:selection?.key===key?selection:null,showHelp:()=>dialog('help')}}/>
     </div></>}
     {(trading||screen==='assets')&&<Ledger key={mode+current.generation} {...{snap:current,tab,setTab,submit,busy:busy||closed,jump}}/>}
@@ -274,6 +325,7 @@ function Terminal(){
     </footer>
    </>}
   </main>
+  {welcome&&current&&!p.hidden&&<Welcome close={dismiss} start={()=>{dismiss();openView('replay')}}/>}
   {isPractice&&session&&<Practice {...{page:modal,snap:current,submit,busy,initial:market+':'+symbol}} onClose={()=>show('')}/>}
   {modal==='finish'&&one&&<Modal title="提前结束本场练习？" onClose={()=>show('')}>
     <p>确认后将按当前进度保留记录，未平仓位按当前价格估值。结束后可查看练习区间、复盘或单独重练。</p>

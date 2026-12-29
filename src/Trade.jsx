@@ -1,3 +1,4 @@
+import {Mood} from './Coach'
 import React,{useState,useEffect} from 'react'
 import {Wallet,ArrowUpRight,ChevronDown,ArrowDownRight,Info,Calculator,ShieldCheck,Inbox,NotebookPen,ChartCandlestick} from 'lucide-react'
 import {num,qty,digits,price,money,pct,signed,tone,sides,markets,direction,Coin,Modal,Field,Pair,IconButton,fresh,formatRate,DEFAULT_SETTINGS} from './common'
@@ -57,6 +58,7 @@ function Leverage({value,onSet,onClose}){
 }
 export function Trade({symbol:s,market,account:a,q,stale,submit,busy,selection,showHelp,snap,showRisk,pause}){
  const perp=market==='perp'
+ const [mood,feel]=useState('')
  const [buy,changeSide]=useState(true)
  const [type,changeType]=useState('market')
  const [amount,setAmount]=useState(''),[limit,setLimit]=useState(''),[trigger,setTrigger]=useState('')
@@ -110,10 +112,11 @@ export function Trade({symbol:s,market,account:a,q,stale,submit,busy,selection,s
  }
  async function place(e){
    e.preventDefault()
-   const request={action:'order',symbol:s,market,type,side,amount:+amount,leverage:lev,
+   const request={action:'order',mood,symbol:s,market,type,side,amount:+amount,leverage:lev,
      ...(limitOrder?{price:+limit}:{}),...(conditional?{triggerPrice:+trigger}:{}),
      ...(perp?{marginMode,...(protect?protectionParams(fields):{})}:{}),...(!sell&&plan?{plan}:{})}
    if(await submit(request)){
+     feel('')
      setAmount('');setTrigger('');update(initialProtection());setPlan(null);changeBudget('');report('');spotChange({sl:'',tp:''})
    }
  }
@@ -174,6 +177,7 @@ export function Trade({symbol:s,market,account:a,q,stale,submit,busy,selection,s
     {perp&&stop>0&&liq>0&&sign*(stop-liq)<=0&&amount&&<div className="or-alert">可能先强平再触及止损</div>}
     {atRisk&&<div className="or-alert">按当前标记价，成交后将立即强平</div>}
     {locked&&<div className="or-alert">{risk.message} · 约 {risk.minutesLeft} 分钟</div>}
+    <Mood value={mood} onChange={feel}/>
     <button disabled={busy||stale||locked||!estimateReady||atRisk} type="submit" className="submit">{stale?'等待有效报价':locked?'暂停新增仓位':sides[side]+' '+s}</button>
     <div className="or-footer"><span>仅模拟 · 连亏 {risk.streak||0} 笔</span><button type="button" onClick={showRisk}><ShieldCheck size={13}/>风控设置</button></div>
    </form>
@@ -183,6 +187,7 @@ export function Trade({symbol:s,market,account:a,q,stale,submit,busy,selection,s
 }
 
 function PositionDialog({position:p,snap,kind,onClose,submit,busy}){
+ const [mood,feel]=useState('')
  const [percent,setPct]=useState(100),[fields,update]=useState(()=>initialProtection(p))
  const adjust=kind==='protect',spot=p.market==='spot'
  const text=adjust?'设置止盈止损':spot?'卖出现货':'平仓'
@@ -192,7 +197,7 @@ function PositionDialog({position:p,snap,kind,onClose,submit,busy}){
  const execution=spot?snap.account.execution:{...snap.account.execution,dynamic:!!p.dynamic}
  const fee=fresh(quote,snap.now)?marketPrice(quote,p.side==='short',impact(quote,closeQty,execution||{},slippage))*closeQty*rate:null
  async function confirm(){
-  if(await submit({action:kind,id:p.id,...(adjust?protectionParams(fields):{percent})}))onClose()
+  if(await submit({action:kind,id:p.id,...(adjust?protectionParams(fields):{percent,mood})}))onClose()
  }
  return <Modal title={text+' · '+p.symbol+'/USD'} onClose={onClose}>
  <div className="posinfo"><Pair name={spot?'持仓均价':'开仓均价'}>{price(p.entry,p.symbol)} USD</Pair>
@@ -202,6 +207,7 @@ function PositionDialog({position:p,snap,kind,onClose,submit,busy}){
  <><Pair name={spot?'卖出比例':'平仓比例'}>{percent}%</Pair><Slide percent={percent} onChange={setPct} part/>
  <Pair name={'预计手续费 ('+formatRate(rate)+')'}>{fee===null?'等待有效报价':num(fee,6,2)+' USD'}</Pair>
  <p>将按市价{spot?'卖出':'平仓'} {qty(closeQty)} {p.symbol}。{spot?'使用当前设置':'沿用开仓委托锁定的费率和滑点'}，基础滑点 {formatRate(slippage)}。实际费用以成交时的模拟报价为准。</p></>}
+ {!adjust&&<Mood value={mood} onChange={feel}/>}
  <button disabled={busy} className="primary" onClick={confirm}>{adjust?'保存设置':'确认'+text}</button></Modal>
 }
 
