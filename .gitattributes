@@ -1,6 +1,8 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 *.png binary
+*.jpg binary
 *.webp binary
 app/app.js linguist-generated=true
 replay.json linguist-generated=true
+history.json linguist-generated=true

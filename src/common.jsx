@@ -1,4 +1,4 @@
-import React, {useEffect,useState} from 'react'
+import React, {useEffect,useRef} from 'react'
 import {X} from 'lucide-react'
 
 export const markets={spot:"现货",perp:"永续"}
@@ -9,7 +9,9 @@ export const valid=n=>Number.isFinite(n)
 export const num=(n,d=2,min=d)=>valid(n)?n.toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:min}):'—'
 export const price=(n,s)=>num(n,digits(s))
 export const qty=n=>num(n,8,0)
-export const money=n=>valid(n)?'$'+num(n):'—'
+export const money=n=>valid(n)?(n<0?'-$':'$')+num(Math.abs(n)):'—'
+export const DEFAULT_SETTINGS={capital:10000,spotFee:.001,perpFee:.0005,slippage:.0001}
+export const formatRate=n=>num(n*100,4,0)+'%'
 export const signed=(n,d=2)=>valid(n)?(n>0?'+':'')+num(n,d):'—'
 export const pct=n=>valid(n)?signed(n)+'%':'—'
 export const tone=n=>n>0?'up':n<0?'down':''
@@ -20,7 +22,7 @@ export const fresh=(q,t)=>q&&t-q.ts<=15000&&q.bid>0&&q.ask>=q.bid
 export async function api(path,body){
   const r=await fetch('/api/'+path,{
     method:body?'POST':'GET',headers:{'X-Tide':'paper','Content-Type':'application/json'},
-    body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(12500)})
+    body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(['compare','import'].includes(path)?75000:12500)})
   const data=await r.json()
   if(!r.ok)throw Error(data.error||'本地服务错误')
   return data
@@ -41,9 +43,22 @@ export function IconButton({title,children,...p}){
  return <button type="button" title={title} aria-label={title} className="iconbtn" {...p}>{children}</button>
 }
 export function Modal({title,onClose,children}){
+ const panel=useRef(null)
+ useEffect(()=>{
+   const opener=document.activeElement
+   panel.current.focus({preventScroll:true})
+   return ()=>opener?.focus({preventScroll:true})
+ },[])
+ function keepFocus(e){
+   if(e.key!=='Tab')return
+   const items=panel.current.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],summary')
+   const first=items[0],last=items[items.length-1]
+   if(e.shiftKey&&(e.target===first||e.target===panel.current)){e.preventDefault();last?.focus()}
+   else if(!e.shiftKey&&e.target===last){e.preventDefault();first?.focus()}
+ }
  useEffect(()=>{const f=e=>{if(e.key==='Escape')onClose()}; window.addEventListener('keydown',f);return()=>window.removeEventListener('keydown',f)},[onClose])
  return <div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}>
-  <section className="dialog panel" role="dialog" aria-label={title} aria-modal="true"><header><h2>{title}</h2><IconButton title="关闭" onClick={onClose}><X size={20}/></IconButton></header>{children}</section>
+  <section ref={panel} tabIndex={-1} onKeyDown={keepFocus} className="dialog panel" role="dialog" aria-label={title} aria-modal="true"><header><h2>{title}</h2><IconButton title="关闭" onClick={onClose}><X size={20}/></IconButton></header>{children}</section>
  </div>
 }
 export function Field({label,value,onChange,unit,placeholder='0.00',extra,autoFocus}){

@@ -132,3 +132,55 @@ th:first-child,td:first-child{text-align:left;padding-left:20px}td{border-top:1p
 .legend .ma-legend span:last-child:not(:first-child){display:inline}
 td:last-child .act{display:block;text-align:right;margin:4px 0 4px auto;max-width:114px;overflow:hidden;text-overflow:ellipsis}
 }
+.settings-entry,.cfg-scope,.cfg-scope strong,.cfg-scope button,.cfg-input,.cfg-preview,.cfg-example{
+  display:flex;align-items:center;gap:6px
+}
+.settings-entry{color:#bfcbdb;height:32px;padding:0 8px;border-radius:7px}
+.settings-entry:hover,.cfg-scope button:hover{color:var(--accent);background:#1a2c32}
+.dialog:has(.config){width:min(500px,100%);max-height:min(92vh,calc(100dvh - 30px))}
+.dialog:has(.config) header{margin-bottom:10px}
+.cfg-scope{margin-bottom:18px;color:#9eacc1;font-size:12px;gap:12px}
+.cfg-scope strong{font-size:13px}
+.cfg-scope button{margin-left:auto;padding:5px 6px;border-radius:6px}
+.cfg-field{display:block;color:#c2cedf;font-size:13px}
+.cfg-input{margin-top:7px;background:#192230;border:1px solid #2b394c;padding:0 12px;height:42px;border-radius:8px;color:#94a4bc;font-size:12px}
+.cfg-input:focus-within{border-color:var(--accent)}
+.cfg-input:has([aria-invalid=true]){border-color:var(--down)}
+.cfg-input input{outline:none;flex:1;width:0;color:var(--text);font-size:16px;font-weight:500}
+.config>.cfg-field input{font-size:19px;font-weight:600}
+.cfg-presets,.cfg-rates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:9px 0 15px}
+.cfg-presets button{background:#1b2534;border:1px solid transparent;color:#adbbce;border-radius:6px;padding:6px 0;font-size:12px}
+.cfg-presets button:hover,.cfg-presets button[aria-pressed=true]{background:#13312f;color:var(--accent);border-color:#25554d}
+.cfg-preview,.cfg-example{color:#9eacc1;font-size:12px;flex-wrap:wrap;gap:8px}
+.cfg-preview b{font-weight:400;color:#c2ccda;margin-left:auto}
+.cfg-preview strong{color:var(--accent);font-size:14px}
+.cfg-preview strong.down{color:var(--down)}
+.config p{margin:6px 0 0;font-size:12px;line-height:1.65}
+.cfg-rates{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border-top:1px solid var(--line);margin:17px 0 13px;padding-top:17px}
+.cfg-example{background:#151e2a;border-radius:7px;justify-content:space-between;padding:10px 12px}
+.cfg-example b{color:var(--text);font-weight:500}
+.cfg-error{color:#ff8797;margin-top:10px;font-size:12px}
+.config .dialogactions .secondary{width:56%}
+@media(max-width:1140px){.settings-entry span{display:none}.settings-entry{width:30px;justify-content:center;padding:0}}
+@media(max-width:870px){.toptools [aria-label="重置账户"]{display:none}}
+@media(max-width:620px){.modes svg,.wallet svg{display:none}}
+@media(max-width:480px){
+ .dialog:has(.config){padding:15px}
+ .cfg-scope{gap:6px;margin-bottom:13px}
+ .cfg-scope span{font-size:11px}
+ .cfg-scope button{padding:5px 0;gap:3px}
+ .cfg-presets,.cfg-rates{gap:6px}
+ .cfg-rates .cfg-field{font-size:12px}
+ .cfg-input{padding:0 8px;gap:2px}
+ .cfg-example{gap:4px 10px}
+ .cfg-example span:first-child{width:100%}
+ .cfg-preview{gap:5px}
+ .cfg-preview strong{font-size:12px}
+}
+@media(max-width:370px){
+ .toptools [aria-label="使用帮助"]{display:none}
+ .cfg-scope span{display:none}
+ .cfg-rates{grid-template-columns:minmax(0,1fr)}
+ .cfg-rates .cfg-field{display:grid;grid-template-columns:1fr 1.4fr;align-items:center}
+ .cfg-rates .cfg-input{margin-top:0}
+}

@@ -1,0 +1,42 @@
+.dialog:has(.config19){width:min(535px,100%)}
+.config19 .cfg-scope{margin:12px 0}
+.config19 .cfg-field{margin:0}
+.config19 .cfg-input{margin-top:4px}
+.config19 .cfg-input input{width:100%;font-size:14px}
+.config19 .cfg-input input::placeholder{font-size:12px}
+.or-grid{display:grid;grid-template-columns:1fr 1fr;gap:13px 16px}
+.or-grid>*{min-width:0}
+.or-toggle,.or-footer,.or-footer button,.or-leverage,.or-tabs,.or-tabs button,.or-size{display:flex;align-items:center;gap:6px}
+.or-tabs{background:#090e16;padding:4px;border-radius:10px}
+.or-tabs button{padding:9px 2px;flex:1;justify-content:center;color:#a3b2c9;font-weight:500}
+.or-tabs button[aria-pressed=true]{background:#1a2936;color:#65e5ca;border-radius:7px}
+.or-toggle{padding:15px 0;justify-content:space-between;border-top:1px solid var(--line);cursor:pointer}
+.or-toggle small{display:block;color:#9aa9bc;line-height:1.65;margin-top:4px;font-size:12px}
+.or-toggle input{appearance:none;border-radius:20px;width:36px;height:21px;background:#2f3c50;flex:none;position:relative;cursor:pointer}
+.or-toggle input:before{content:"";width:15px;height:15px;border-radius:50%;position:absolute;top:3px;left:3px;background:#c0cddd;transition:transform .15s}
+.or-toggle input:checked{background:#3fd5ad}
+.or-toggle input:checked:before{transform:translateX(15px);background:#082521}
+.trade .or-types{gap:6px;justify-content:space-between;font-size:12px}
+.or-leverage select{color:#c4d3e8;background:#1a2637;font-size:12px;padding:5px;border-radius:5px}
+.or-size{width:100%;justify-content:center;padding:8px;background:#14312e;color:var(--accent);border-radius:6px;font-size:12px}
+.or-size:hover{background:#175244}
+.or-note,.or-meta,.protection small{display:block;color:#95a4b8;font-size:11px;line-height:1.6;white-space:normal}
+.or-note,.protection small{margin:4px 0 8px}
+.or-meta{margin-top:3px;white-space:nowrap}
+.or-extra{color:#96abbf;font-size:12px;margin:6px 0 12px}
+.or-extra summary{cursor:pointer;color:#a5ccee;padding:4px 0}
+.or-extra[open] summary{margin-bottom:6px}
+.or-alert{color:#ffc677;background:#30261b;border-radius:6px;line-height:1.55;padding:8px 9px;font-size:12px;margin-bottom:7px}
+.or-footer{justify-content:space-between;margin-top:9px;font-size:11px;color:var(--muted)}
+.or-footer button{color:#abbdcf}
+.trade form .field{height:39px}
+.trade form>.submit{min-height:40px}
+.trade form>.field:not(.marketfield) input{min-width:40px}
+.trade .estimates .pair{font-size:12px;gap:5px}
+.trade .estimates .pair strong{text-align:right}
+@media(max-width:565px){
+ .config19 .cfg-field{display:block}
+ .or-tabs svg{display:none}.or-tabs button{font-size:12px}
+ .or-grid{gap:10px}
+ .or-grid .cfg-input{padding:0 7px}
+}

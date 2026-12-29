@@ -63,7 +63,7 @@ def _fresh(ts):
 
 
 def _rest(url, context):
-    req = Request(url, headers={"User-Agent": "Tide/1.0 (personal paper simulator)",
+    req = Request(url, headers={"User-Agent": "Tide/1.9 (personal paper simulator)",
                                 "Accept": "application/json", "Cache-Control": "no-cache"})
     start = time.monotonic()
     for attempt in range(2):
@@ -338,6 +338,34 @@ class Market:
             return [by_time[ts] for ts in sorted(by_time)[-720:]]
 
         return self._cached((market, symbol, interval), 15, load, [])
+
+    def history(self, symbol, days, end=None):
+        """Fetch only finished UTC candles in contiguous, bounded pages."""
+        if symbol not in CONTRACTS or type(days) is not int or days not in (7, 30, 90):
+            raise ValueError("请选择 7、30 或 90 天永续行情")
+        step = 300
+        end = end or _now() // 300_000 * step
+        start = end - days * 86400
+        out = []
+        for lo in range(start, end, 960*step):
+            hi = min(end, lo+960*step)
+            url = (f"{CHARTS}{CONTRACTS[symbol]}/5m?from={lo}&to={hi}"
+                   f"&count={(hi-lo)//step}")
+            try:
+                data, _ = _rest(url, self._ssl)
+                batch = {int(c["time"]):c for c in data["candles"]}
+                for t in range(lo, hi, step):
+                    candle = batch.get(t*1000)
+                    if not candle:
+                        dt = time.strftime("%Y-%m-%d %H:%M", time.gmtime(t))
+                        raise LookupError(f"缺少 {dt} UTC 的行情，请缩短区间或用 CSV 导入")
+                    out.append([t*1000, *(_price(candle[k]) for k in ("open","high","low","close")),
+                                _num(candle["volume"])])
+            except UNAVAILABLE as exc:
+                raise ValueError("暂时无法获取完整的永续行情，请稍后再试或导入 CSV") from exc
+            except LookupError as exc:
+                raise ValueError(str(exc)) from None
+        return out
 
     def book(self, market, symbol):
         """Up to 20 price/quantity pairs on each side, best first."""

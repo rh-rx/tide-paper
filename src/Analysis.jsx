@@ -1,23 +1,27 @@
 import React, { useId, useEffect, useRef, useState } from 'react'
-import { Download, RotateCcw } from 'lucide-react'
+import { Download, RotateCcw, ClipboardList, Wallet } from 'lucide-react'
+import { DEFAULT_SETTINGS } from './common'
+import Journal, {displayTime} from './Journal'
+import { performance } from './performance.mjs'
 
-const initial = 10000
 const dollars = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const cash = n => dollars.format(Math.abs(n))
 const signed = n => (n <= -.005 ? '−' : n >= .005 ? '+' : '') + cash(n)
 const tone = n => n <= -.005 ? 'down' : n >= .005 ? 'up' : ''
 const date = ms => new Date(ms).toLocaleString('sv-SE', { hour12: false })
 
-function exportCSV(history, mode) {
-  const lines = [['编号','本地时间','品种','市场','操作','方向','成交价或标记价 (USD)','数量','手续费 (USD)','净损益 (USD)']]
+function exportCSV(history, mode, snap) {
+  const lines = [['编号',snap.blind?'回放步数':'本地时间','品种','市场','操作','方向','成交价或标记价 (USD)','数量','手续费 (USD)','净损益 (USD)','仓位编号','成交模型','费率 (%)','滑点 (%)','成交依据','顺序不确定','成交角色','保证金模式']]
   const directions = { buy:'买入', sell:'卖出', long:'多', short:'空' }
   for (const h of [...history].reverse()) {
-    lines.push([h.id, date(h.ts), h.symbol, h.market === 'spot' ? '现货' : '永续',
-      h.reason, directions[h.side], h.price, h.qty, h.fee, h.pnl])
+    lines.push([h.id, displayTime(snap,h.ts,true), h.symbol, h.market === 'spot' ? '现货' : '永续',
+      h.reason, directions[h.side], h.price, h.qty, h.fee, h.pnl, h.positionId??'', h.model??'',
+      h.feeRate==null?'':+(h.feeRate*100).toFixed(4), h.slippage==null?'':+(h.slippage*100).toFixed(4),
+      h.trigger??'', h.ambiguous?'是':'',h.role??'',h.marginMode??''])
   }
   const csv = lines.map(row => row.map(value => '"' + String(value).replaceAll('"', '""') + '"').join(',')).join('\r\n')
   const a = document.createElement('a')
-  a.download = 'Tide-' + (mode === 'live' ? '实时模拟' : '回放') + '-' + date(Date.now()).slice(0,10) + '.csv'
+  a.download = snap.blind?'Tide-盲测流水.csv':'Tide-' + (mode === 'live' ? '实时模拟' : '回放') + '-' + date(Date.now()).slice(0,10) + '.csv'
   a.href = URL.createObjectURL(new Blob(['\uFEFF', csv], {type:'text/csv;charset=utf-8'}))
   document.body.appendChild(a)
   a.click()
@@ -25,7 +29,7 @@ function exportCSV(history, mode) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 
-function EquityChart({ data, percent }) {
+function EquityChart({ data, percent, initial, snap }) {
   const container = useRef(null)
   const gradient = 'equity' + useId().replaceAll(':', '')
   const [width, setWidth] = useState(640)
@@ -47,7 +51,7 @@ function EquityChart({ data, percent }) {
   const pts = data.map(([t,v]) => x(t).toFixed(2) + ',' + y(v).toFixed(2)).join(' ')
   const hit = hover === null ? null : data.reduce((a,b) => Math.abs(x(b[0])-hover) < Math.abs(x(a[0])-hover) ? b : a)
   const ticks = Math.min(1 + Math.floor((last-first)/1000), width < 450 ? 2 : width < 670 ? 4 : 5)
-  const stamp = t => last-first < 3600000 ? date(t).slice(11) : last-first < 86400000 ? date(t).slice(11,16) : date(t).slice(5,16)
+  const stamp = t => snap.blind ? displayTime(snap,t) : last-first < 3600000 ? date(t).slice(11) : last-first < 86400000 ? date(t).slice(11,16) : date(t).slice(5,16)
   const color = values[values.length-1] < initial ? 'var(--down)' : 'var(--accent)'
   return <div ref={container} className="an-chart">
     <svg width="100%" height="207" viewBox={'0 0 ' + width + ' 207'} role="img"
@@ -77,22 +81,33 @@ function EquityChart({ data, percent }) {
       <circle cx={x(hit ? hit[0] : last)} cy={y(hit ? hit[1] : values[values.length-1])} r="4.5" fill={color} stroke="#10151f" strokeWidth="2"/>
     </svg>
     {hit && <div className="an-tip" style={{left:Math.max(0, Math.min(width-170, x(hit[0]) - 85)), top:y(hit[1]) < 86 ? 110 : 7}}>
-      {date(hit[0])}<b>{format(hit[1])}{!percent && ' USD'}</b>
+      {displayTime(snap,hit[0],true)}<b>{format(hit[1])}{!percent && ' USD'}</b>
     </div>}
   </div>
 }
 
-export default function Analysis({account:a, mode, onReset}) {
+export default function Analysis(props) {
+  const review = !!props.initialReview
+  const setReview = b=>props.selectView(b?'journal':'assets')
+  const snap=props.snap??{mode:props.mode,account:props.account}
+  return <>
+    <div className="j-tabs">
+      <button aria-pressed={!review} onClick={()=>setReview(false)}><Wallet size={15}/>资产概览</button>
+      <button aria-pressed={review} onClick={()=>setReview(true)}><ClipboardList size={15}/>交易复盘</button>
+    </div>
+    {review?<Journal key={snap.mode+snap.generation} snap={snap}/>:<Overview {...props} snap={snap}/>}
+  </>
+}
+
+function Overview({account:a, mode, onReset, snap}) {
   const [percent,setPercent] = useState(false)
-  let peak = initial, dd = 0
-  for (const n of [...a.curve.map(p => p[1]), a.equity]) {
-    peak = Math.max(peak, n)
-    dd = Math.max(dd, (peak - n) / peak * 100)
-  }
+  const capital=(a.settings??DEFAULT_SETTINGS).capital
+  const {start, normalized, gain, drawdown:dd}=performance(a,capital)
+  const changes=a.capitalChanges??[]
   const coins = {}
   for (const h of [...a.history, ...a.positions]) coins[h.symbol] = (coins[h.symbol] || 0) + h.pnl
   const largest = Math.max(.01, ...Object.values(coins).map(Math.abs))
-  const total = a.equity - initial
+  const total = a.equity - capital
   const stats = [
     ['累计净收益', signed(total), tone(total)],
     ['最大回撤', dd.toFixed(2) + '%', dd >= .005 ? 'down' : ''],
@@ -107,7 +122,7 @@ export default function Analysis({account:a, mode, onReset}) {
         <div>
           <span>账户权益 · USD</span>
           <div className="an-value"><b>{dollars.format(a.equity)}</b>
-            <span className={tone(total / 100)}>{signed(total / 100)}%</span>
+            <span className={tone(gain)} title="分段计算收益率，剔除本金增减的影响">{signed(gain)}%</span>
           </div>
         </div>
         <div className="an-switch">
@@ -115,9 +130,9 @@ export default function Analysis({account:a, mode, onReset}) {
             onClick={() => setPercent(!!i)}>{t}</button>)}
         </div>
       </header>
-      {a.curve.length && a.history.length ? <EquityChart key={mode} data={a.curve} percent={percent}/>
+      {a.curve.length && a.history.length ? <EquityChart key={mode} data={percent?normalized:a.curve} percent={percent} initial={percent?100:start} snap={snap}/>
         : <div className="an-empty">首笔模拟交易成交后，这里将显示{percent ? '收益率' : '权益'}曲线。</div>}
-      <footer>起始资金 10,000.00 USD<span>{mode === 'live' ? '每分钟及成交时记录' : '按回放进度记录'}</span></footer>
+      <footer>模拟本金 {dollars.format(capital)} USD<span>{mode === 'live' ? '每分钟及成交时记录' : '按回放进度记录'}</span></footer>
     </div>
     <div className="panel an-stats">
       <header><strong>收益统计</strong><span>{mode === 'live' ? '实时模拟' : '历史回放'} · USD</span></header>
@@ -126,12 +141,19 @@ export default function Analysis({account:a, mode, onReset}) {
           <span>{label}</span><b className={c}>{n}</b></div>)}
       </div>
       <footer>
-        <button type="button" disabled={!a.history.length} onClick={() => exportCSV(a.history,mode)}>
+        <button type="button" disabled={!a.history.length} onClick={() => exportCSV(a.history,mode,snap)}>
           <Download size={15}/>导出流水 CSV
         </button>
-        <button type="button" onClick={() => onReset()}><RotateCcw size={14}/>重置账户</button>
+        {!snap.blind&&<button type="button" onClick={() => onReset()}><RotateCcw size={14}/>{snap.session?.key?'重练本场':'重置账户'}</button>}
       </footer>
     </div>
+    {!!changes.length && <details className="panel an-changes">
+      <summary>调资记录 · {changes.length} 次<span>权益含本金变动，收益率和最大回撤已剔除调资影响</span></summary>
+      {[...changes].reverse().map(({ts,previous,delta},i)=><div key={i}>
+        <time>{displayTime(snap,ts,true)}</time><b>{signed(delta)} USD</b>
+        <span>本金 {cash(previous)} → {cash(previous+delta)} USD</span>
+      </div>)}
+    </details>}
     {!!Object.keys(coins).length && <div className="panel an-coins">
       <header><strong>分币种净收益</strong><span>含持仓盈亏、手续费和资金费 · USD</span></header>
       <div>{Object.entries(coins).sort((x,y) => y[1]-x[1]).map(([symbol,n]) =>

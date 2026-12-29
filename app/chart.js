@@ -18,7 +18,11 @@
   const priceFormat = d => new Intl.NumberFormat('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
   const volumeFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 });
 
-  function timeText(ts, daily, full) {
+  function timeText(ts, daily, full, anchor) {
+    if (anchor != null) {
+      const minutes = Math.round((ts - anchor - 1) / MIN);
+      return 'T' + (minutes >= 0 ? '+' : '') + minutes + 'm';
+    }
     const t = new Date(ts);
     const day = pad(t.getMonth() + 1) + '-' + pad(t.getDate());
     const clock = pad(t.getHours()) + ':' + pad(t.getMinutes());
@@ -137,13 +141,212 @@
       return true;
     }
 
+    setStudy(compute, config) {
+      this.compute = compute;
+      this.config = config;
+      this.means();
+      this.sizeAxes();
+      this.layout();
+      this.schedule();
+    }
+
+    setArtwork(tool, shapes, points) {
+      if (this.tool !== tool) this.gesture = this.pending = null;
+      this.tool = tool;
+      this.shapes = shapes;
+      this.points = points;
+      this.lastTip = null;
+      this.schedule();
+    }
+
+    // Annotations store times and prices, never canvas pixels.
+    point(p, axis = this) {
+      const x = clamp(Math.round(this.start + p.x / this.step), 0, this.rows.length - 1);
+      const v = Math.max(10 ** -this.digits,
+        axis.high - clamp(p.y / this.divider, 0, 1) * (axis.high - axis.low));
+      return { t: this.rows[x][0], v: +v.toFixed(this.digits) };
+    }
+
+    grip(p) {
+      if (!this.onAdjust || p.x < 0 || p.x > this.plot || p.y > this.divider) return;
+      const nearest = (this.grips || []).filter(g => g.level.field)
+        .map(g => [g, p.x <= g.width && Math.abs(p.y - g.center) < 10 ?
+          0 : Math.abs(g.y - p.y) + 1])
+        .sort((a,b) => a[1] - b[1])[0];
+      return nearest && nearest[1] <= 7 ? nearest[0].level : null;
+    }
+
+    startGesture(p) {
+      if (!(this.high > this.low) || this.mini || p.x > this.plot || p.y > this.divider) return;
+      const point = this.point(p);
+      if (this.tool) {
+        this.gesture = { kind: this.tool, from: this.pending || point, to: point, origin: p };
+        return;
+      }
+      const level = this.grip(p);
+      if (level) {
+        this.gesture = { level, origin: p, to: { v: level.price }, high: this.high, low: this.low };
+        this.onPickLevel?.();
+      }
+    }
+
+    endGesture(p) {
+      const g = this.gesture;
+      this.gesture = null;
+      const moved = Math.hypot(g.origin.x - p.x, g.origin.y - p.y) >= 3;
+      if (g.level) {
+        this.onAdjust?.(g.level, moved ? this.point(p, g).v : g.level.price);
+      } else if (g.kind === 'flat' || moved || this.pending) {
+        const to = this.point(p);
+        this.pending = null;
+        this.onAnnotate?.({kind:g.kind, from:g.kind === 'flat' ? to : g.from, to});
+      } else {
+        this.pending = g.from;
+      }
+    }
+
+    plotLine(series, color, y) {
+      const c = this.ctx;
+      c.lineWidth = 1.25;
+      c.lineJoin = 'round';
+      c.beginPath();
+      c.strokeStyle = color;
+      for (let i = Math.max(0, this.first - 1); i <= Math.min(this.rows.length - 1, this.last + 1); ++i) {
+        if (series[i] != null) c.lineTo(this.x(i), y(series[i]));
+      }
+      c.stroke();
+    }
+
+    oscillator() {
+      const o = this.below;
+      if (!o) return;
+      const c = this.ctx, bottom = this.bottom, top = this.divider;
+      const height = bottom - top;
+      let high = o.hist ? 0 : 100, low = 0;
+      for (let i = this.first; i <= this.last; ++i) {
+        for (const item of o.lines) {
+          const v = item.values[i];
+          if (v != null) { high = Math.max(high,v); low = Math.min(low,v); }
+        }
+        if (o.hist && o.hist[i] != null) {
+          high = Math.max(high,o.hist[i]); low = Math.min(low,o.hist[i]);
+        }
+      }
+      if (high === low) { high += 1; low -= 1; }
+      const pad = (high - low) * .09;
+      high += pad; low -= pad;
+      this.oscScale = { high, low };
+      const y = v => bottom - height * (v - low) / (high - low);
+      c.fillStyle = C.axis;
+      c.textAlign = 'left';
+      for (const v of o.marks) {
+        this.line(0, y(v), this.plot, y(v), '#394656', [3,3]);
+        c.fillText(String(v), this.plot + 9, clamp(y(v),top + 9,bottom - 9));
+      }
+      if (o.hist && height >= 56) {
+        const topVal = high - pad, bottomVal = low + pad;
+        const fmt = v => Number(v.toPrecision(4)).toString();
+        if (y(0) > top + 23) c.fillText(fmt(topVal), this.plot + 9, top + 9, this.width-this.plot-12);
+        if (y(0) < bottom - 23) c.fillText(fmt(bottomVal), this.plot + 9, bottom - 9, this.width-this.plot-12);
+      }
+      c.save();
+      c.beginPath();
+      c.rect(0, top, this.plot, height);
+      c.clip();
+      if (o.hist) {
+        const width = Math.max(.8, this.step*.64);
+        for (let i=this.first;i<=this.last;i++) {
+          const v = o.hist[i];
+          if (v == null) continue;
+          c.fillStyle = v >= 0 ? '#20c997ae' : '#f05c72ae';
+          c.fillRect(this.x(i) - width/2, y(0), width, y(v)-y(0));
+        }
+      }
+      for (const item of o.lines) this.plotLine(item.values, item.color, y);
+      c.restore();
+    }
+
+    annotate() {
+      const c = this.ctx, rows = this.rows;
+      const items = [...(this.shapes||[])];
+      if (this.gesture?.kind) items.push(this.gesture);
+      else if (this.pending) items.push({kind:this.tool,from:this.pending,to:this.cursor?this.point(this.cursor):this.pending});
+      c.save();
+      c.beginPath(); c.rect(0,0,this.plot,this.divider); c.clip();
+      const color = '#78bdff';
+      for (const {kind,from,to} of items) {
+        const y = this.y(from.v), v = this.y(to.v);
+        if (kind === 'flat') {
+          this.line(0,y,this.plot,y,color,[6,3]);
+          const label = this.number.format(from.v), width = c.measureText(label).width+10;
+          this.label(label,this.plot-width-5,clamp(y,11,this.divider-11),width,'#173450',color);
+          continue;
+        }
+        // Preserve candle anchors when changing the display period.
+        const index = t => indexFor(rows, t+1)-1;
+        if (Math.max(from.t,to.t)<rows[0][0] || Math.min(from.t,to.t)>=rows.at(-1)[0]+this.ms) continue;
+        const x = this.x(index(from.t)), u = this.x(index(to.t));
+        c.lineWidth = 1.4;
+        c.strokeStyle = color;
+        if (kind === 'box') {
+          c.fillStyle = '#5cadff1a';
+          c.fillRect(x,y,u-x,v-y);
+          c.strokeRect(x,y,u-x,v-y);
+        } else {
+          c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke();
+        }
+        c.fillStyle = color;
+        for (const [px,py] of [[x,y],[u,v]]) {
+          c.beginPath(); c.arc(px,py,2.5,0,Math.PI*2);c.fill();
+        }
+      }
+      c.restore();
+    }
+
+    fills() {
+      const c=this.ctx;
+      this.grouped = new Map();
+      // Several trades on the same bar share glyphs but keep their own price in the legend.
+      for (const event of this.points || []) {
+        if (event.ts < this.rows[this.first][0] || event.ts >= this.rows[this.last][0] + this.ms) continue;
+        const i = indexFor(this.rows, event.ts+1)-1;
+        if (i < this.first || i > this.last || event.ts >= this.rows[i][0]+this.ms) continue;
+        if (!this.grouped.has(i)) this.grouped.set(i, []);
+        this.grouped.get(i).push(event);
+      }
+      c.save();c.beginPath();c.rect(0,0,this.plot,this.divider);c.clip();
+      for (const [i, trades] of this.grouped) {
+        const x = this.x(i);
+        for (const buy of [true,false]) {
+          if (!trades.some(t => t.buy === buy)) continue;
+          const color = buy ? C.up : C.down, dir = buy ? 1 : -1;
+          const y = clamp(this.y(this.rows[i][buy?3:2])+dir*13,10,this.divider-10);
+          c.fillStyle = color;
+          c.beginPath();c.moveTo(x,y-dir*11);c.lineTo(x-4,y-dir*6);c.lineTo(x+4,y-dir*6);c.fill();
+          c.beginPath();c.roundRect(x-7,y-7,14,14,4);c.fill();
+          c.fillStyle = '#0c1621'; c.font=bold; c.textAlign='center';
+          c.fillText(buy?'B':'S',x,y+.25);
+        }
+      }
+      c.restore();
+    }
+
     means() {
+      this.lastTip = null;
+      if (this.compute) {
+        const study = this.compute(this.rows, this.config);
+        this.overlays = study.overlays;
+        this.below = study.below;
+        return;
+      }
       this.ma7 = average(this.rows, 7);
       this.ma25 = average(this.rows, 25);
+      this.overlays = this.showMA ? [{name:'MA7',color:C.fast,values:this.ma7},{name:'MA25',color:C.slow,values:this.ma25}] : [];
     }
 
     setMA(visible) {
       this.showMA = !!visible;
+      this.means();
       this.schedule();
     }
 
@@ -153,6 +356,7 @@
     }
 
     reset() {
+      this.pending = this.gesture = null;
       this.auto = true;
       this.follow = true;
       this.cursor = null;
@@ -191,7 +395,7 @@
       this.ctx.font = font;
       this.plot = Math.max(1, this.width - axis);
       this.bottom = this.height - 25;
-      this.divider = Math.round(this.bottom * .825);
+      this.divider = Math.round(this.bottom * (this.below ? .724 : .825));
     }
 
     layout() {
@@ -243,15 +447,17 @@
       listen('wheel', e => {
         if (!this.rows.length || e.ctrlKey && e.deltaY === 0) return;
         e.preventDefault();
+        if (this.gesture) return;
         const p = local(e);
         const dy = e.deltaY * (e.deltaMode ? 16 : 1);
         if (Math.abs(e.deltaX) > Math.abs(dy)) this.move(e.deltaX / this.step);
         else this.zoom(Math.exp(clamp(dy * .0017, -.38, .38)), p.x);
       });
-      listen('dblclick', () => this.reset());
+      listen('dblclick', () => { if (!this.tool) this.reset(); });
       listen('keydown', e => {
         if (!this.rows.length) return;
-        if (e.key === 'ArrowLeft') this.move(-4);
+        if (e.key === 'Escape') { this.pending = this.gesture = null; this.onCancel?.(); this.schedule(); }
+        else if (e.key === 'ArrowLeft') this.move(-4);
         else if (e.key === 'ArrowRight') this.move(4);
         else if (e.key === '+' || e.key === '=') this.zoom(.8, this.plot / 2);
         else if (e.key === '-') this.zoom(1.25, this.plot / 2);
@@ -263,7 +469,9 @@
         if (e.button !== 0 || !this.rows.length) return;
         el.setPointerCapture(e.pointerId);
         points.set(e.pointerId, local(e));
-        el.style.cursor = 'grabbing';
+        if (points.size === 1) this.startGesture(local(e));
+        else this.gesture = this.pending = null;
+        el.style.cursor = this.gesture?.level ? 'ns-resize' : this.tool ? 'crosshair' : 'grabbing';
         this.cursor = e.pointerType === 'touch' ? local(e) : null;
         this.schedule();
       });
@@ -271,13 +479,17 @@
         if (!this.rows.length) return;
         const p = local(e), prev = points.get(e.pointerId);
         if (!prev) {
+          el.style.cursor = !this.tool && this.grip(p) ? 'ns-resize' : 'crosshair';
           this.cursor = p;
           this.schedule();
           return;
         }
         points.set(e.pointerId, p);
         this.cursor = null;
-        if (points.size > 1) {
+        if (this.gesture) {
+          this.gesture.to = this.point(p, this.gesture.level ? this.gesture : this);
+          this.schedule();
+        } else if (points.size > 1) {
           const other = [...points.values()].find(q => q !== p);
           const width = Math.max(20, Math.abs(other.x - p.x));
           const old = Math.max(20, Math.abs(other.x - prev.x));
@@ -288,6 +500,10 @@
         }
       });
       const end = e => {
+        if (this.gesture && points.has(e.pointerId)) {
+          if (e.type === 'pointerup') this.endGesture(local(e));
+          else this.gesture = null;
+        }
         points.delete(e.pointerId);
         if (!points.size) {
           el.style.cursor = 'crosshair';
@@ -343,11 +559,19 @@
         hi = Math.max(hi, this.rows[i][2]);
         lo = Math.min(lo, this.rows[i][3]);
         v = Math.max(v, this.rows[i][5]);
+        for (const series of this.overlays || []) {
+          const point = series.values[i];
+          if (point != null) { hi = Math.max(hi,point); lo = Math.min(lo,point); }
+        }
       }
       const span = Math.max(hi - lo, hi * .0003, 6 * 10 ** -this.digits);
       const mid = (hi + lo) / 2;
       this.high = mid + span * .598;
       this.low = mid - span * .598;
+      if (this.gesture?.level) {
+        this.high = this.gesture.high;
+        this.low = this.gesture.low;
+      }
       this.volTop = v * 1.13 || 1;
     }
 
@@ -375,13 +599,13 @@
         priorBucket = bucket;
         if (!changed || x < 22 || x + 16 > this.plot || x - prior < 52) continue;
         this.line(x, 0, x, this.bottom, C.grid);
-        c.fillText(timeText(ts, daily, false), x, this.bottom + 12);
+        c.fillText(timeText(ts, daily, false, this.blindAnchor), x, this.bottom + 12);
         prior = x;
       }
       this.line(this.plot, 0, this.plot, this.bottom, C.border);
       this.line(0, this.divider, this.width, this.divider, C.border);
       this.line(0, this.bottom, this.width, this.bottom, C.border);
-      if (this.bottom - this.divider > 24) {
+      if (!this.below && this.bottom - this.divider > 24) {
         c.textAlign = 'left';
         c.fillText(volumeFormat.format(this.volTop / 1.13), this.plot + 9, this.divider + 12);
         if (this.bottom - this.divider >= 44) c.fillText('0', this.plot + 9, this.bottom - 10);
@@ -408,42 +632,46 @@
         c.fillRect(x - wick / 2, yH, wick, Math.max(unit, yL - yH));
         c.fillRect(edge, top, width, Math.max(1, bottom - top));
         c.globalAlpha = .56;
-        if (vol > 0) c.fillRect(edge, this.bottom, width, -Math.max(unit, volHeight * vol / this.volTop));
+        if (!this.below && vol > 0) c.fillRect(edge, this.bottom, width, -Math.max(unit, volHeight * vol / this.volTop));
         c.globalAlpha = 1;
       }
-      if (this.showMA) {
-        c.beginPath();
-        c.rect(0, 0, this.plot, this.divider);
-        c.clip();
-        c.lineWidth = 1.25;
-        c.lineJoin = 'round';
-        for (const [series, color] of [[this.ma7, C.fast], [this.ma25, C.slow]]) {
-          c.beginPath();
-          c.strokeStyle = color;
-          for (let i = Math.max(0, this.first - 1); i <= Math.min(this.rows.length - 1, this.last + 1); ++i) {
-            if (series[i] != null) c.lineTo(this.x(i), this.y(series[i]));
-          }
-          c.stroke();
-        }
-      }
+      c.beginPath();
+      c.rect(0, 0, this.plot, this.divider);
+      c.clip();
+      for (const line of this.overlays || []) this.plotLine(line.values,line.color,v=>this.y(v));
       c.restore();
     }
 
     markers() {
       const c = this.ctx, labels = [];
+      this.grips = [];
+      const drag = this.gesture;
       for (const level of this.levels) {
-        const y = this.y(level.price);
-        if (y < 1 || y >= this.divider) continue;
+        const active = drag?.level && drag.level.id === level.id && drag.level.field === level.field;
+        const price = active ? drag.to.v : level.price;
+        const y = this.y(price);
+        const pinned = y < 1 || y >= this.divider;
+        if (pinned && !level.field) continue;
         const color = level.color || C.fast;
-        c.globalAlpha = .7;
-        this.line(0, y, this.plot, y, color, [5, 4]);
-        c.globalAlpha = 1;
-        let labelY = clamp(y, 11, this.divider - 11);
-        while (labels.some(h => Math.abs(h - labelY) < 20)) labelY += 20;
-        if (labelY > this.divider - 10) continue;
-        const text = (level.label || '') + '  ' + this.number.format(level.price);
+        if (!pinned) {
+          c.globalAlpha = active ? 1 : .7;
+          this.line(0, y, this.plot, y, color, [5,4]);
+          c.globalAlpha = 1;
+        }
+        let labelY = clamp(y,11,this.divider-11);
+        const center = labelY;
+        for (let i=1;labels.some(h=>Math.abs(h-labelY)<20);i++) {
+          if (i > 2*labels.length+2) { labelY = -1; break; }
+          labelY = center + Math.ceil(i/2) * (i%2 ? 20 : -20);
+          if (labelY < 10 || labelY > this.divider-10) labelY = center;
+        }
+        if (labelY < 0) continue;
+        const prefix = pinned ? (y < 1 ? '↑ ' : '↓ ') : level.field ? '↕ ' : '';
+        const text = prefix + level.label + '  ' + this.number.format(price);
+        const width = c.measureText(text).width + 14;
         labels.push(labelY);
-        this.label(text, 6, labelY, c.measureText(text).width + 14, '#1c2635', color);
+        this.label(text,6,labelY,width,active?color:'#1c2635',active?'#0c1621':color);
+        if (level.field) this.grips.push({level, y:pinned?-999:y, center:labelY, width:width+6});
       }
       const last = this.rows.at(-1), y = this.y(last[4]);
       if (y >= 0 && y <= this.divider) {
@@ -466,18 +694,24 @@
         const y = p.y;
         this.line(x, 0, x, this.bottom, C.cursor, [4, 4]);
         this.line(0, y, this.plot, y, C.cursor, [4, 4]);
-        const date = timeText(row[0], this.ms >= DAY, true);
+        const date = timeText(row[0], this.ms >= DAY, true, this.blindAnchor);
         const width = this.ctx.measureText(date).width + 16;
         this.label(date, clamp(x - width / 2, 0, this.width - width), this.bottom + 12, width, C.cursorBg, C.white);
         const text = y <= this.divider
           ? this.number.format(this.high - y / this.divider * (this.high - this.low))
+          : this.below ? Number((this.oscScale.high - (y-this.divider) / (this.bottom-this.divider) *
+              (this.oscScale.high-this.oscScale.low)).toPrecision(5)).toString()
           : volumeFormat.format(this.volTop * (this.bottom - y) / (this.bottom - this.divider));
         this.label(text, this.plot, clamp(y, 10, this.bottom - 10), this.width - this.plot - 2, C.cursorBg, C.white);
       }
-      const signature = row.join('/') + '/' + this.ma7[i] + '/' + this.ma25[i];
+      const signature = row.join('/');
       if (signature !== this.lastTip) {
         this.lastTip = signature;
-        this.onHover(row.slice(), this.ma7[i], this.ma25[i]);
+        const metrics = list => (list || []).map(({color, name, values})=>({color,name,value:values[i]}));
+        const lower = metrics(this.below?.lines);
+        if (this.below?.hist) lower.push({name:'柱',value:this.below.hist[i],color:this.below.hist[i] >= 0 ? C.up : C.down});
+        this.onHover(row.slice(), this.ma7?.[i], this.ma25?.[i],
+          {overlays:metrics(this.overlays),lower,trades:this.grouped.get(i) || []});
       }
     }
 
@@ -490,6 +724,9 @@
       this.scale();
       this.grid();
       this.candles();
+      this.oscillator();
+      this.annotate();
+      this.fills();
       this.markers();
       this.guide();
     }

@@ -1,52 +1,101 @@
 import React,{useState,useEffect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
-import {CircleHelp,RotateCcw,Play,Pause,StepForward,Radio,History,WifiOff,ShieldCheck,CheckCircle2,CircleAlert,Wallet} from 'lucide-react'
-import {api,fresh,stamp,money,Modal,IconButton} from './common'
-import {Tickers,ChartPanel,Book} from './Market'
+import {Menu,LayoutDashboard,CandlestickChart,Layers3,Trophy,GitCompareArrows,BookOpenText,ChartNoAxesCombined,CircleHelp,RotateCcw,Play,Pause,StepForward,Radio,History,WifiOff,ShieldCheck,CheckCircle2,CircleAlert,Wallet,Settings} from 'lucide-react'
+import {api,fresh,stamp,money,Modal,IconButton,DEFAULT_SETTINGS,formatRate} from './common'
+import Home from './Home'
+import Challenge,{ChallengeBar} from './Challenge'
+import {Tickers,ChartPanel,Book,AlertMonitor,savedInterval} from './Market'
 import {Trade,Ledger} from './Trade'
 import Analysis from './Analysis'
+import SettingsDialog from './Settings'
+import Practice,{ComparePage,visibleRange} from './Practice'
 
-function Guide({onClose}){
+function Guide({onClose,settings}){
  return <Modal title="模拟交易规则" onClose={onClose}>
  <div className="guide">
- <h4>01　两个独立账户</h4><p>实时模拟与历史回放各有 10,000 美元。每个账户内的现货和永续合约共用可用余额。只在本机记账，无需交易所密钥。</p>
- <h4>02　成交与委托</h4><p>买入参考最低卖价，卖出参考最高买价，按 0.01% 模拟滑点整笔成交。限价委托冻结相应余额或现货，触价后按限价或更优价成交。未模拟排队和盘口冲击。</p>
- <h4>03　逐仓与费用</h4><p>现货费率为 0.1%，永续合约每次收取名义价值的 0.05%。多空独立，按标记价触发止盈、止损和强平。强平估算采用 0.5% 维持保证金率并预留平仓费。连续在线跨整点时，按当时的小时费率估算资金费。</p>
+ <h4>01　两个独立账户</h4><p>实时模拟与历史回放分别保存设置。当前本金 {money(settings.capital)}，现货和永续共用可用余额。在右上角「设置」调整本金时，差额只计入可用余额，保留持仓和交易记录。</p>
+ <h4>02　成交与委托</h4><p>买入参考最低卖价，卖出参考最高买价，基础滑点 {formatRate(settings.slippage)}。可选委托延迟、动态滑点、模拟排队和部分成交。条件市价或条件限价在触发后入场。限价成交不会劣于委托价，但可能无法成交。</p>
+ <h4>03　保证金与费用</h4><p>吃单现货费率为 {formatRate(settings.spotFee)}，永续每次收取名义价值的 {formatRate(settings.perpFee)}。挂单和已有合约持仓沿用原费率与滑点。挂单费率在设置中单独配置。逐仓独立计算，全仓共享可用资金并可能影响其他全仓仓位。强平估算采用 0.5% 维持保证金率并预留平仓费。连续在线跨整点时，按当时的小时费率估算资金费。</p>
  <h4>04　行情与回放</h4><p>实时数据来自 Kraken。报价超过 15 秒会暂停该品种成交。关闭本地服务或断网期间不执行条件单，恢复后按新报价继续，不追溯期间的波动。切换到回放时，运行中的实时账户仍会处理委托。</p>
- <p>回放采用 Kraken 历史 5 分钟收盘价，每步推进一根 K 线，模拟买卖总价差 0.01%。不还原区间内价格路径、标记价或资金费。</p>
+ <p>新版回放每步推进 5 分钟，先检查开盘跳空，再按高低价判断触发。有分钟明细时逐分钟处理。触发顺序不确定时比较两种路径，选取期末权益较低的结果。点「成交记录」查看另一结果。成交价近似标记价，模拟总价差为 0.01%，没有历史资金费率时不计资金费。旧场次保留收盘价模式。</p>
+ <h4>05　复盘和策略对比</h4><p>在「历史回放」新建独立练习，或从「历史数据」导入 CSV。盲测会隐藏日期。下单前可填交易计划，进入「资产分析 → 交易复盘」核对执行情况。「策略对比」会单独计算两种退出规则，不改变模拟账户。</p>
+ <h4>06　训练挑战与风控</h4><p>从侧栏选择训练挑战。挑战按自己的规则计分，结束前需平仓和撤单。风控可设单日亏损和连亏冷静期，触发时暂停新增仓位。按预算反算仅作估计，跳空和延迟可能增加亏损。</p>
+ <h4>07　专业图表</h4><p>在图表上切换指标，添加画线与提醒，或拖动已有止盈止损线后确认改价。提醒仅在打开本页且账户对应品种有报价时有效。</p>
  </div>
  <button className="primary" onClick={onClose}>知道了</button></Modal>
 }
 
+const navigation=[
+ ['home','首页概览',LayoutDashboard],['spot','现货交易',CandlestickChart],['perp','永续合约',Layers3],
+ ['replay','历史回放',History],['challenge','训练挑战',Trophy],['compare','策略对比',GitCompareArrows],
+ ['assets','资产分析',ChartNoAxesCombined],['journal','交易日志',BookOpenText]
+]
 function Header({screen,navigate,mode,changeMode,snap,show,busy}){
- return <header className="top"><div className="nav">
-   <div className="brand"><img src="/tide.svg" alt=""/><b>Tide</b><i>模拟盘</i></div>
-   <nav>{[['spot','现货交易'],['perp','永续合约'],['assets','资产分析']].map(([id,title])=><button key={id} onClick={()=>navigate(id)} className={screen===id?'current':''}>{title}</button>)}</nav>
+ const [drawer,menu]=useState(false)
+ useEffect(()=>{
+   if(!drawer)return
+   const close=e=>{if(e.key==='Escape')menu(false)}
+   window.addEventListener('keydown',close)
+   return()=>window.removeEventListener('keydown',close)
+ },[drawer])
+ const open=id=>{menu(false);navigate(id)}
+ const select=id=>{menu(false);show(id)}
+ return <>
+ {drawer&&<button className="td-back" onClick={()=>menu(false)} aria-label="关闭导航"/>}
+ <aside className={'td-side'+(drawer?' shown':'')}>
+   <button className="brand" onClick={()=>open('home')} aria-label="Tide 首页"><img src="/tide.svg" alt=""/><b>Tide</b><i>1.9</i></button>
+   <div className="td-menu">
+    {navigation.map(([id,title,Icon],i)=><React.Fragment key={id}>
+     {i===1||i===3||i===6?<div className="td-group"><span>{i===1?'模拟交易':i===3?'练习与策略':'账户'}</span></div>:null}
+     <button className={screen===id?'selected':''} aria-current={screen===id?'page':undefined} title={title} aria-label={title}
+       disabled={busy||(!!snap?.session?.key&&['spot','perp'].includes(id)&&!snap.session.key.startsWith(id))}
+       onClick={()=>open(id)}><Icon size={17}/><span>{title}</span>
+       {id==='challenge'&&snap?.challenge&&!snap.closed&&<i className="dot"/>}</button>
+    </React.Fragment>)}
+   </div>
+   <div className="td-menu td-side-end">
+    <button title="交易设置" disabled={busy||!snap||snap.closed} onClick={()=>select('settings')}><Settings size={17}/><span>交易设置</span></button>
+    <button title="使用帮助" onClick={()=>select('help')}><CircleHelp size={17}/><span>使用帮助</span></button>
+    <div className="td-local" title="仅本机模拟"><ShieldCheck size={17}/><span>本机模拟 · USD</span></div>
+   </div>
+ </aside>
+ <header className="top"><div className="nav">
+   <button aria-label="展开导航" className="td-hamb" onClick={()=>menu(true)}><Menu size={21}/></button>
+   <h2>{navigation.find(n=>n[0]===screen)?.[1]}</h2>
+   {snap?.blind&&<span className="td-badge">盲测中</span>}
    <div className="modes">
-    <button disabled={busy||!snap||snap.offline} title={snap?.offline?'退出后不带 --offline 重新启动即可连接行情':'使用 Kraken 公开行情'} className={mode==='live'?'live':''} onClick={()=>changeMode('live')}><Radio size={15}/>{snap?.offline?'离线模式':'实时模拟'}</button>
+    <button disabled={busy||!snap||snap.offline} title={snap?.offline?'普通模式启动后可连接行情':'使用 Kraken 公开行情'} className={mode==='live'?'live':''} onClick={()=>changeMode('live')}><Radio size={15}/>{snap?.offline?'离线模式':'实时模拟'}</button>
     <button disabled={busy} className={mode==='replay'?'pastmode':''} onClick={()=>changeMode('replay')}><History size={14}/>历史回放</button>
    </div>
-   <button className="wallet" onClick={()=>navigate('assets')} title="查看资产分析"><Wallet size={17}/><span>总权益</span><b>{money(snap?.account.equity)}</b></button>
+   <button className="wallet" onClick={()=>navigate('assets')} title="查看资产分析"><Wallet size={16}/><span>总权益</span><b>{money(snap?.account.equity)}</b></button>
    <div className="toptools">
-   <IconButton title="重置账户" onClick={()=>show('reset')}><RotateCcw size={17}/></IconButton>
-   <IconButton title="使用帮助" onClick={()=>show('help')}><CircleHelp size={19}/></IconButton>
+    <IconButton title="设置" disabled={busy||!snap||snap.closed} onClick={()=>show('settings')}><Settings size={17}/></IconButton>
+    {!snap?.blind&&<IconButton title={snap?.session?.key?'重练本场':'重置账户'} disabled={busy||!snap} onClick={()=>show(snap?.session?.key?'retry':'reset')}><RotateCcw size={16}/></IconButton>}
    </div>
- </div></header>
+ </div></header></>
 }
 
 function Terminal(){
- const [screen,navigate]=useState('spot'),[mode,setMode]=useState(location.search==='?mode=replay'?'replay':'live'),[symbol,setSymbol]=useState('BTC')
- const [interval,choose]=useState('15m'),[expand,setExpand]=useState(false),[tab,setTab]=useState('positions')
+ const [view,navigate]=useState('home'),[mode,setMode]=useState(location.search==='?mode=replay'?'replay':'live'),[asset,setSymbol]=useState('BTC')
+ const [lastMarket,rememberMarket]=useState('spot')
+ const [interval,choose]=useState(()=>savedInterval(mode)),[expand,setExpand]=useState(false),[tab,setTab]=useState('positions')
  const [snap,update]=useState(null),[broken,error]=useState(false),[toast,notify]=useState(null),[busy,lock]=useState(false)
  const [modal,show]=useState(''),[bars,setBars]=useState(null),[depth,setDepth]=useState(null),[selection,select]=useState(null)
  const [playing,play]=useState(false),[delay,setDelay]=useState(1500),[waited,wait]=useState(false)
  const newest=useRef({})
  const mutating=useRef(false),epoch=useRef(0),notice=useRef()
- const replay=mode==='replay', market=screen==='perp'?'perp':'spot'
- const key=mode+':'+market+':'+symbol
- const lookup='mode='+mode+'&market='+market+'&symbol='+symbol
- const req=lookup+'&interval='+interval
  const current=snap?.mode===mode?snap:null
+ const session=current?.session, one=session?.key
+ const [fixedMarket,fixedSymbol]=one?.split(':')||[]
+ const screen=view==='journal'?'assets':(view==='spot'||view==='perp')&&fixedMarket?fixedMarket:view
+ const symbol=fixedSymbol||asset
+ const trading=screen==='spot'||screen==='perp'
+ const replay=mode==='replay', market=fixedMarket||(trading?screen:lastMarket)
+ useEffect(()=>{if(trading)rememberMarket(market)},[trading,market])
+ const cacheKey=[mode,session?.id,current?.blind,market].join(':')
+ const key=cacheKey+':'+symbol
+ const lookup='mode='+mode+'&market='+market+'&symbol='+symbol
+ const req=lookup+'&interval='+interval+(session?'&session='+session.id+'&blind='+(current.blind?1:0):'')
  const cursor=replay?current?.cursor:0
  const end=current&&current.cursor===current.end
  useEffect(()=>{select(null)},[key,screen])
@@ -60,13 +109,18 @@ function Terminal(){
    newest.current[mode]={generation:current.generation,id:history[0]?.id}
  },[current])
  function message(text,fail=false){
-    clearTimeout(notice.current);notify({text,fail})
-    notice.current=setTimeout(()=>notify(null),3100)
+    const at=Date.now()
+    clearTimeout(notice.current)
+    notify(prev=>prev&&at-prev.at<200&&prev.text!==text?
+      {text:prev.text+'\n'+text,fail:fail||prev.fail,at}:{text,fail,at})
+    notice.current=setTimeout(()=>notify(null),3700)
  }
  function switchMode(next){
     if(next===mode||mutating.current)return
+    if(next==='live'&&view==='challenge')navigate('home')
+    window.history.replaceState(null,'',next==='replay'?'?mode=replay':location.pathname)
     epoch.current++;play(false);setTab('positions');setMode(next);select(null);setBars(null);setDepth(null);wait(false);notify(null)
-    if(next==='replay'&&['1m','1d'].includes(interval))choose('5m')
+    choose(savedInterval(next))
  }
  function dialog(n){play(false);show(n)}
  useEffect(()=>{
@@ -77,7 +131,13 @@ function Terminal(){
       const state=await api('state?mode='+mode)
       if(!stop&&epoch.current===stamp){
         if(state.offline&&mode==='live')switchMode('replay')
-        else update(state)
+        else {
+          const previous=newest.current[mode]
+          if(previous&&previous.generation!==state.generation){
+            play(false);show('');setExpand(false);setTab('positions')
+          }
+          update(state)
+        }
         error(false)
       }
     }catch{if(!stop)error(true)}
@@ -88,7 +148,7 @@ function Terminal(){
  },[mode])
  useEffect(()=>{wait(false);const t=setTimeout(()=>wait(true),5500);return()=>clearTimeout(t)},[key])
  useEffect(()=>{
-   if(screen==='assets'||(replay&&!cursor))return
+   if(!trading||(replay&&!cursor))return
    let stop=false,timer
    async function load(){
     let r=[]
@@ -101,7 +161,7 @@ function Terminal(){
    return()=>{stop=true;clearTimeout(timer)}
  },[req,cursor,screen])
  useEffect(()=>{
-   if(screen==='assets'||replay)return
+   if(!trading||replay)return
    let stop=false,timer
    async function load(){
     try{const r=await api('book?'+lookup)
@@ -112,69 +172,123 @@ function Terminal(){
    load()
    return()=>{stop=true;clearTimeout(timer)}
  },[key,screen])
- async function submit(payload){
+ async function submit(payload,onFail){
    if(mutating.current||!current)return false
    mutating.current=true;epoch.current++;lock(true)
    try{
-     const next=await api('action?mode='+mode,{...payload,generation:current.generation})
+     const next=await api('action?mode='+mode,{...payload,generation:current.generation,...(payload.action==='step'?{cursor}:{})})
      update(next);error(false)
+     if(next.message?.includes('未提交')){
+       message(next.message,true);play(false);return false
+     }
      if(next.message)message(next.message)
      if(payload.action==='order'){
        setTab(next.account.orders.length>current.account.orders.length?'orders':'positions')
+     }else if(['new','challenge','resume','retry','finish'].includes(payload.action)){
+       play(false);show('');setTab('positions');select(null);setBars(null);setExpand(false)
+       const [m,s]=next.session.key?.split(':')||['spot',symbol]
+       setSymbol(s);navigate(next.closed?'assets':m);choose('5m')
      }else if(payload.action==='reset'){
        setTab('positions');play(false);show('');select(null)
      }
      return true
    }catch(e){
-     message(e.name==='TypeError'||e.name==='TimeoutError'?'未收到回执，请先核对成交记录':e.message,true)
+     if(onFail)onFail(e.message)
+     else message(e.name==='TypeError'||e.name==='TimeoutError'?(payload.action==='settings'?'未收到回执，请重新检查设置':'未收到回执，请先核对成交记录'):e.message,true)
      play(false);return false
    }finally{lock(false);mutating.current=false}
  }
  useEffect(()=>{
-  if(!replay||end||broken){play(false);return}
+  if(!replay||end||broken||current?.closed){play(false);return}
   if(!playing||busy)return
   const t=setTimeout(()=>submit({action:'step'}),delay)
   return()=>clearTimeout(t)
- },[playing,end,replay,cursor,busy,delay,broken])
+ },[playing,end,replay,cursor,busy,delay,broken,current?.closed])
  const a=current?.account,q=current?.quotes[market+':'+symbol]||{}
+ const settings=a?.settings??DEFAULT_SETTINGS
  const stale=broken||!fresh(q,current?.now)
  const rows=bars?.id===req?bars.rows:[]
  const pick=p=>select({p,key})
- const jump=p=>{setSymbol(p.symbol);navigate(p.market)}
- function reset(){dialog('reset')}
+ const jump=p=>{play(false);setSymbol(p.symbol);navigate(p.market)}
+ function reset(){dialog(one?'retry':'reset')}
+ function openView(id){
+    play(false);setExpand(false)
+    if(['challenge','replay','practice'].includes(id)){
+      if(!replay)switchMode('replay')
+      if(id==='practice'){show('new');return}
+      if(id==='replay'){navigate(fixedMarket||lastMarket);return}
+    }
+    navigate(id)
+ }
+ function returnReplay(){navigate('spot');switchMode('replay')}
+ const closed=!!current?.closed
+ const isPractice=['new','runs','data'].includes(modal)
  return <>
-  <Header {...{screen,navigate,mode,changeMode:switchMode,snap:current,show:dialog,busy}}/>
+  <Header {...{screen:view==='journal'?'journal':screen,navigate:openView,mode,changeMode:switchMode,snap:current,show:dialog,busy}}/>
+  {current&&<AlertMonitor snap={current} message={message}/>} 
   <main>
    {broken&&<div className="warningbar"><WifiOff size={16}/>本地服务已断开，请重新打开启动程序。页面将自动重连。</div>}
    {current?.storageError&&<div className="warningbar">本地记账异常，请检查启动窗口和磁盘空间。</div>}
    {!current?<div className="loading">正在读取本地账户…</div>:<>
-    {replay&&<div className="replaybar">
-      <span><History size={16}/>回放账户</span><b>{new Date(current.now+1).toLocaleString('sv-SE').slice(0,16)}</b>
+    {!a.risk&&<div className="warningbar">本机后台仍在运行旧版，请关闭旧服务，再从桌面启动 Tide 1.9。</div>}
+    {replay&&!session&&<div className="warningbar">当前连接的是旧版服务。请关闭原启动窗口，再从桌面打开 Tide。</div>}
+    {a.risk?.locked&&trading&&!closed&&<div className="warningbar"><ShieldCheck size={16}/>{a.risk.message}　暂停开仓约 {a.risk.minutesLeft} 分钟，可减仓或撤单。</div>}
+    {replay&&session&&(trading||screen==='assets')&&<>
+     <div className="replaybar">
+      <span><History size={16}/>{closed?'已结束':current.blind?'盲测':one?'独立练习':'回放账户'}</span>
+      <b>{current.blind?'第 '+(cursor-current.start)+' 步':new Date(current.now+1).toLocaleString('sv-SE').slice(0,16)}</b>
       <div className="progress"><i style={{width:100*(cursor-current.start)/(current.end-current.start)+'%'}}/></div>
       <span>{cursor-current.start} / {current.end-current.start}</span>
-      {end?<button onClick={reset}>结束 · 重新开始</button>:<>
-      <select aria-label="回放速度" value={delay} onChange={e=>setDelay(+e.target.value)}><option value="3000">0.5×</option><option value="1500">1×</option><option value="750">2×</option><option value="375">4×</option></select>
+      {closed||end?<button disabled={busy} onClick={reset}>{one?'重练本场':'重新开始'}</button>:<>
+      <select aria-label="回放速度" value={delay} onChange={e=>setDelay(+e.target.value)}><option value="3000">0.5×</option><option value="1500">1×</option><option value="750">2×</option><option value="375">4×</option><option value="150">10×</option></select>
       <button onClick={()=>play(!playing)}>{playing?<Pause size={14}/>:<Play size={14}/>}{playing?'暂停':'播放'}</button>
-      <button disabled={busy||playing} onClick={()=>submit({action:'step'})}><StepForward size={14}/>下一根 · 5分</button></>}
-     </div>}
-    {screen==='assets'?<Analysis account={a} mode={mode} onReset={reset}/>:<>
+      <button disabled={busy||playing} onClick={()=>submit({action:'step'})}><StepForward size={14}/>下一根 · 5分</button>
+      {one&&<button disabled={busy} onClick={()=>dialog('finish')}>结束练习</button>}</>}
+      <div className="pr-tools">
+       <button onClick={()=>dialog('runs')} disabled={busy}>我的场次</button>
+       <button onClick={()=>dialog('data')} disabled={busy}>历史数据</button>
+       <button className="pr-primary" onClick={()=>dialog('new')} disabled={busy}>新建练习</button>
+      </div>
+     </div>
+     {current.challenge&&<ChallengeBar snap={current} navigate={openView}/>}
+     {closed&&<section className="pr-result panel"><b>本场结果 · {symbol}/USD</b><span>{visibleRange(session)}{!end?'（提前结束）':''}</span>
+       <span>权益 {money(a.equity)}　净收益 {money(a.equity-settings.capital)}</span>
+       <span>{a.positions.length?'未平仓按末步估值，':''}已保留记录</span>
+       {screen!=='assets'&&<button onClick={()=>openView('journal')}>查看复盘 →</button>}</section>}
+     {session.legacy&&<div className="warningbar">旧版场次仅按收盘价判断触发。新建练习可使用区间高低价与跳空规则。</div>}
+    </>}
+    {screen==='home'?<Home key={mode+current.generation} snap={current} navigate={openView} show={dialog} trade={jump}/>:
+     screen==='challenge'?session?<Challenge snap={current} submit={submit} busy={busy} navigate={openView} message={message}/>:<div className="loading">正在连接回放训练…</div>:
+     screen==='compare'?<ComparePage snap={current} symbol={symbol} market={market} open={returnReplay}/>:screen==='assets'?<Analysis key={mode+session?.id} initialReview={view==='journal'} selectView={openView} account={a} snap={current} mode={mode} onReset={reset}/>:<>
     {!replay&&stale&&waited&&!broken&&<div className="warningbar"><WifiOff size={16}/>当前报价不可用，已暂停该品种成交。正在重连 Kraken。<button onClick={()=>switchMode('replay')}>进入独立回放账户 →</button></div>}
-    <Tickers key={market+mode} {...{market,mode,symbol,setSymbol,snap:current}}/>
+    <Tickers key={cacheKey} {...{market,mode,symbol,setSymbol,snap:current}}/>
     <div className="desk">
-     <ChartPanel {...{symbol,market,mode,q,rows,snap:current,interval,setInterval:choose,stale,expand,setExpand,ready:bars?.id===req}}/>
-     <Book key={key} {...{symbol,market,mode,q,rows,book:depth?.id===key?depth:null,pick,now:current.now}}/>
-     <Trade key={key+current.generation} {...{market,symbol,q,stale,account:a,submit,busy,selection:selection?.key===key?selection:null,showHelp:()=>dialog('help')}}/>
+     <ChartPanel key={cacheKey} {...{symbol,market,mode,q,rows,snap:current,interval,setInterval:choose,stale,expand,setExpand,submit,busy:busy||closed,message,setSymbol,pause:()=>play(false),ready:bars?.id===req}}/>
+     <Book key={key} {...{symbol,market,mode,q,rows,book:depth?.id===key?depth:null,pick,now:current.now,snap:current}}/>
+     <Trade key={key+current.generation} {...{market,symbol,q,stale,account:a,submit,busy:busy||closed,snap:current,blind:current.blind,pause:()=>play(false),showRisk:()=>dialog('risk'),selection:selection?.key===key?selection:null,showHelp:()=>dialog('help')}}/>
     </div></>}
-    <Ledger key={mode+current.generation} {...{snap:current,tab,setTab,submit,busy,jump}}/>
+    {(trading||screen==='assets')&&<Ledger key={mode+current.generation} {...{snap:current,tab,setTab,submit,busy:busy||closed,jump}}/>}
     <footer className="status">
-     <div><i className={'dot '+(replay?'yellow':stale?'red':'')}/>{replay?'Kraken · 历史回放':stale?'行情重连中':'Kraken · 行情在线'}<span>{!replay&&q.ts?'更新于 '+stamp(q.ts).slice(-8):''}</span></div>
-     <div><ShieldCheck size={14}/> 本机模拟<span>·</span>初始 $10,000.00<span>·</span> USD 计价</div>
+     <div><i className={'dot '+(replay?'yellow':stale?'red':'')}/>{replay?(session?.legacy?'旧版 · 收盘价':'历史回放 · 区间触发'):stale?'行情重连中':'Kraken · 行情在线'}<span>{!replay&&q.ts?'更新于 '+stamp(q.ts).slice(-8):''}</span></div>
+     <div><ShieldCheck size={14}/> 本机模拟<span>·</span>本金 {money(settings.capital)}<span>·</span> USD 计价</div>
     </footer>
    </>}
   </main>
-  {modal==='help'&&<Guide onClose={()=>show('')}/>}
+  {isPractice&&session&&<Practice {...{page:modal,snap:current,submit,busy,initial:market+':'+symbol}} onClose={()=>show('')}/>}
+  {modal==='finish'&&one&&<Modal title="提前结束本场练习？" onClose={()=>show('')}>
+    <p>确认后将按当前进度保留记录，未平仓位按当前价格估值。结束后可查看练习区间、复盘或单独重练。</p>
+    <div className="dialogactions"><button className="secondary" onClick={()=>show('')}>继续练习</button>
+      <button className="primary" disabled={busy} onClick={()=>submit({action:'finish',confirm:session.id})}>确认结束</button></div>
+  </Modal>}
+  {modal==='retry'&&one&&<Modal title="重新练习同一区间？" onClose={()=>show('')}>
+    <p>新场次从 {money(session.initial.capital)} 开始，使用本场最初的费率和滑点。当前进度和交易记录保留在「我的场次」。</p>
+    <div className="dialogactions"><button className="secondary" onClick={()=>show('')}>取消</button>
+      <button className="primary" disabled={busy} onClick={()=>submit({action:'retry',id:session.id})}>确认重练</button></div>
+  </Modal>}
+  {modal==='help'&&<Guide settings={settings} onClose={()=>show('')}/>}
+  {['settings','risk'].includes(modal)&&current&&<SettingsDialog initialTab={modal==='risk'?'risk':'account'} snap={current} submit={submit} busy={busy} onClose={()=>show('')}/>}
   {modal==='reset'&&current&&<Modal title={'重置'+(replay?'回放':'实时模拟')+'账户？'} onClose={()=>show('')}>
-    <p>此操作将清空当前账户的持仓、挂单、成交记录和资金曲线，资金恢复为 10,000 美元。{replay?'回放会从头开始，实时模拟账户不变。':'历史回放账户不受影响。'}此操作无法撤销。</p>
+    <p>此操作会清空当前账户的持仓、挂单、成交和调资记录、资金曲线，余额恢复为 {money(settings.capital)}。保留已设费率和滑点。{replay?'回放会从头开始，实时模拟账户不变。':'历史回放账户不受影响。'}此操作无法撤销。</p>
     <div className="dialogactions"><button className="secondary" onClick={()=>show('')}>取消</button>
     <button className="primary danger" disabled={busy} onClick={()=>submit({action:'reset',confirm:mode})}>确认重置</button></div>
    </Modal>}

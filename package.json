@@ -1,7 +1,7 @@
 {
   "name": "tide-paper",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.9.0",
   "scripts": {
     "build": "esbuild src/App.jsx --bundle --minify --target=es2020 --charset=utf8 --outfile=app/app.js"
   },
